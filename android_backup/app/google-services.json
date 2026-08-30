@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "812702706513",
+    "project_id": "el-aqsa-compny",
+    "storage_bucket": "el-aqsa-compny.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:812702706513:android:e0012845c30041f39ec170",
+        "android_client_info": {
+          "package_name": "com.example.el_aqsa_company_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgbHgds-5dNbmo628o5gKt9GkFxRwJXtY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
