@@ -205,7 +205,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     _checkForAppUpdates();
   }
 
-  // فحص التحديثات التلقائية من جيت هب بشكل دقيق وصحيح
+  // فحص التحديثات التلقائية من جيت هب وتحميل ملف APK مباشرة
   Future<void> _checkForAppUpdates() async {
     try {
       final response = await http.get(
@@ -215,19 +215,21 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        final String latestTag = data['tag_name'] ?? 'v1.0.0';
-        final String downloadUrl = data['html_url'] ?? '';
+        final String latestTag = data['tag_name'] ?? 'v1.0.1';
+        
+        // رابط التحميل المباشر لملف الـ APK من جيت هب
+        final String downloadUrl = 'https://github.com/monereltahan0-code/aqsa-mobile/releases/download/$latestTag/app-release.apk';
 
         int parseVersion(String v) {
           final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
-          return int.tryParse(clean) ?? 100;
+          return int.tryParse(clean) ?? 101;
         }
 
-        const String currentTag = 'v1.0.0';
+        const String currentTag = 'v1.0.1'; // تم تحديث الإصدار الحالي هنا
         int latestVersionCode = parseVersion(latestTag);
         int currentVersionCode = parseVersion(currentTag);
 
-        if (latestVersionCode > currentVersionCode && downloadUrl.isNotEmpty) {
+        if (latestVersionCode > currentVersionCode) {
           if (!mounted) return;
           showDialog(
             context: context,
@@ -236,7 +238,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
               child: AlertDialog(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 title: const Text('تحديث جديد متوفر!', style: TextStyle(fontWeight: FontWeight.bold)),
-                content: Text('توفر إصدار جديد ($latestTag) من المنظومة. هل تريد الانتقال للتحميل؟'),
+                content: Text('توفر إصدار جديد ($latestTag) من المنظومة. هل تريد تحميله وتثبيته الآن؟'),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx), 
@@ -408,7 +410,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // عرض وإرسال تذكرة احترافية للعميل مع معاينة واضحة وزر نسخ وإرسال
+  // معاينة ونسخ وإرسال التذكرة للعميل
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
