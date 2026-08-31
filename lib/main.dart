@@ -49,7 +49,6 @@ class DeviceItem {
   String location;
   String status;
   String maintenanceType;
-  String receiverEmployee; // حقل الموظف المستلم الجديد
   double externalCost;
   double cost;
   DateTime date;
@@ -68,7 +67,6 @@ class DeviceItem {
     required this.location,
     required this.status,
     this.maintenanceType = 'صيانة داخلية',
-    this.receiverEmployee = 'غير محدد',
     this.externalCost = 0.0,
     required this.cost,
     required this.date,
@@ -91,7 +89,6 @@ class DeviceItem {
       'storage_location': location,
       'status': status,
       'maintenance_type': maintenanceType,
-      'receiver_employee': receiverEmployee,
       'total_external_cost': externalCost,
       'cost': cost,
       'created_at': date.toIso8601String(),
@@ -113,7 +110,6 @@ class DeviceItem {
       location: map['storage_location'] ?? map['location'] ?? 'استاند - رف 1',
       status: map['status'] ?? 'قيد الفحص (بالمحل)',
       maintenanceType: map['maintenance_type'] ?? map['maintenanceType'] ?? 'صيانة داخلية',
-      receiverEmployee: map['receiver_employee'] ?? 'غير محدد',
       externalCost: (map['total_external_cost'] ?? map['externalCost'] ?? 0.0).toDouble(),
       cost: (map['cost'] ?? 0.0).toDouble(),
       date: map['created_at'] != null ? DateTime.tryParse(map['created_at']) ?? DateTime.now() : DateTime.now(),
@@ -180,6 +176,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   String _searchQuery = '';
   bool _isSyncing = false;
   int _unreadChatCount = 1;
+  DateTime? _lastPressedAt;
 
   final Set<String> _selectedTicketIds = {};
   bool _isMultiSelecting = false;
@@ -218,15 +215,16 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        final String latestTag = data['tag_name'] ?? 'v1.0.3';
+        final String latestTag = data['tag_name'] ?? 'v1.0.4';
+        
         final String downloadUrl = 'https://github.com/monereltahan0-code/aqsa-mobile/releases/download/$latestTag/app-release.apk';
 
         int parseVersion(String v) {
           final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
-          return int.tryParse(clean) ?? 103;
+          return int.tryParse(clean) ?? 104;
         }
 
-        const String currentTag = 'v1.0.3';
+        const String currentTag = 'v1.0.4'; // تم رفع الإصدار ليتطابق مع آخر إصدار ع جيت هب
         int latestVersionCode = parseVersion(latestTag);
         int currentVersionCode = parseVersion(currentTag);
 
@@ -253,8 +251,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                     onPressed: () async {
                       Navigator.pop(ctx);
                       final uri = Uri.parse(downloadUrl);
-                      if (await canLaunchUrl(uri)) {
-                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+                        await launchUrl(uri, mode: LaunchMode.platformDefault);
                       }
                     },
                     child: const Text('تحديث الآن'),
@@ -295,7 +293,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             location: 'استاند - رف 1',
             status: 'تم التسليم للعميل',
             maintenanceType: 'صيانة خارجية',
-            receiverEmployee: 'محمد',
             externalCost: 800,
             cost: 1500,
             date: DateTime.now(),
@@ -331,16 +328,9 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             _devices = cloudList.map((e) => DeviceItem.fromJson(e)).toList();
           });
           _saveLocally();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تمت مزامنة وجلب التذاكر من السحاب بنجاح'), backgroundColor: Colors.green),
-          );
         }
       }
-    } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يعمل أوفلاين (تعذر الاتصال بالسحاب حالياً)'), backgroundColor: Colors.orange),
-      );
-    } finally {
+    } catch (_) {} finally {
       setState(() => _isSyncing = false);
     }
   }
@@ -353,27 +343,50 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
         headers: {'Content-Type': 'application/json'},
         body: json.encode(_devices.map((e) => e.toJson()).toList()),
       ).timeout(const Duration(seconds: 15));
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم رفع وحفظ التذاكر سحابياً بنجاح'), backgroundColor: Colors.green),
-      );
-    } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم الحفظ محلياً وسيتم الرفع عند توفر الإنترنت'), backgroundColor: Colors.orange),
-      );
-    } finally {
+    } catch (_) {} finally {
       setState(() => _isSyncing = false);
     }
   }
 
+  // حذف التذاكر المحددة دفعة واحدة
+  void _deleteSelectedTickets() {
+    if (_selectedTicketIds.isEmpty) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('تأكيد الحذف الجماعي'),
+          content: Text('هل أنت متأكد من حذف (${_selectedTicketIds.length}) تذكرة المحددة؟'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+              onPressed: () {
+                Navigator.pop(ctx);
+                setState(() {
+                  _devices.removeWhere((d) => _selectedTicketIds.contains(d.id));
+                  _selectedTicketIds.clear();
+                  _isMultiSelecting = false;
+                });
+                _saveLocally();
+                _pushCloudData();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('تم حذف التذاكر المحددة بنجاح'), backgroundColor: Colors.green),
+                );
+              },
+              child: const Text('حذف نهائي'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _launchWhatsApp(String phone, String message) async {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.isEmpty || cleanPhone.length < 8) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('رقم هاتف العميل غير صحيح أو غير مسجل!'), backgroundColor: Colors.red),
-      );
-      return;
-    }
+    if (cleanPhone.isEmpty || cleanPhone.length < 8) return;
 
     final formattedPhone = cleanPhone.startsWith('01') ? '2$cleanPhone' : cleanPhone;
     final encodedMessage = Uri.encodeComponent(message);
@@ -384,32 +397,18 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     try {
       if (await canLaunchUrl(uriIntent)) {
         await launchUrl(uriIntent, mode: LaunchMode.externalApplication);
-      } else if (await canLaunchUrl(uriWeb)) {
-        await launchUrl(uriWeb, mode: LaunchMode.externalApplication);
       } else {
-        throw 'Could not launch WhatsApp';
+        await launchUrl(uriWeb, mode: LaunchMode.externalApplication);
       }
-    } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر فتح تطبيق واتساب، تأكد من تثبيته على الجهاز!'), backgroundColor: Colors.red),
-      );
-    }
+    } catch (_) {}
   }
 
   Future<void> _makePhoneCall(String phone) async {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     final url = Uri.parse('tel:$cleanPhone');
     try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url);
-      } else {
-        throw 'Could not launch call';
-      }
-    } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر إجراء المكالمة!'), backgroundColor: Colors.red),
-      );
-    }
+      await launchUrl(url);
+    } catch (_) {}
   }
 
   void _sendProfessionalCustomerTicket(DeviceItem d) {
@@ -434,7 +433,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 • حالة الجهاز: *${d.status}*
 • مكان التخزين: ${d.location}
 • نوع الصيانة: ${d.maintenanceType}
-• الموظف المستلم: *${d.receiverEmployee}*
 
 💰 *الحسابات المالية:*
 • إجمالي مبلغ الصيانة: *${d.cost.toStringAsFixed(0)} ج.م*
@@ -508,29 +506,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     );
   }
 
-  void _sendToCenterWhatsApp(DeviceItem d) {
-    final message = '''
-🛠️ *تقرير صيانة موجه لمركز الصيانة - $_centerName*
-━━━━━━━━━━━━━━━━━
-🔢 *رقم التذكرة:* #${d.id}
-👤 *العميل:* ${d.clientName} (${d.phone})
-🏙️ *البلد:* ${d.city.isNotEmpty ? d.city : 'غير محدد'}
-💻 *نوع الجهاز:* ${d.deviceType}
-⚠️ *العطل:* ${d.problem}
-🔌 *الملحقات:* ${d.accessories}
-📍 *الموقع بالمحل:* ${d.location}
-📌 *الحالة:* ${d.status}
-🛠️ *نوع الصيانة:* ${d.maintenanceType}
-👨‍💼 *الموظف المستلم:* ${d.receiverEmployee}
-💵 *حساب العميل (لنا):* ${d.cost.toStringAsFixed(0)} ج.م
-💸 *تكلفة المركز الخارجي:* ${d.externalCost.toStringAsFixed(0)} ج.م
-📈 *صافي الربح:* ${d.netProfit.toStringAsFixed(0)} ج.م
-📝 *التقرير الفني:* ${d.techReport.isNotEmpty ? d.techReport : 'لا يوجد'}
-━━━━━━━━━━━━━━━━━
-''';
-    _launchWhatsApp(_centerPhone, message);
-  }
-
   void _sendMultipleTicketsToCenter() {
     if (_selectedTicketIds.isEmpty) return;
 
@@ -546,7 +521,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       message += '''
 *${i + 1}) إيصال #${d.id}*
 👤 العميل: ${d.clientName} (${d.phone})
-💻 الجهاز: ${d.deviceType} | الموظف: ${d.receiverEmployee}
+💻 الجهاز: ${d.deviceType}
+⚠️ العطل: ${d.problem}
 📍 الموقع: ${d.location} | الحالة: ${d.status}
 💵 حساب العميل: ${d.cost.toStringAsFixed(0)} ج.م | 💸 تكلفة خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م
 ─────────────────\n''';
@@ -563,23 +539,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void _triggerSystemAlertSound() {
     SystemSound.play(SystemSoundType.alert);
     HapticFeedback.vibrate();
-    HapticFeedback.heavyImpact();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: Colors.red.shade800,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-        content: const Row(
-          children: [
-            Icon(Icons.notification_important, color: Colors.white, size: 28),
-            SizedBox(width: 12),
-            Expanded(
-              child: Text('تنبيه صوتي عاجل من منظومة الصيانة!', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   Color _getStatusBgColor(String status) {
@@ -602,8 +561,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String cName = '', phone = '', city = '', type = '', problem = '', location = kStorageLocations.first;
     String accessories = kCommonAccessories.first;
     String maintenanceType = 'صيانة داخلية';
-    String receiverEmployee = _currentEmployeeDeviceName; // تعبئة تلقائية باسم الموظف الحالي
-    String notes = '';
     double cost = 0.0;
     double extCost = 0.0;
 
@@ -645,13 +602,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       TextFormField(
                         decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
                         onSaved: (v) => city = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'اسم الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
-                        initialValue: receiverEmployee,
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => receiverEmployee = v!,
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -734,11 +684,9 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       deviceType: type,
                       problem: problem,
                       accessories: accessories,
-                      notes: notes,
                       location: location,
                       status: 'قيد الفحص (بالمحل)',
                       maintenanceType: maintenanceType,
-                      receiverEmployee: receiverEmployee,
                       externalCost: extCost,
                       cost: cost,
                       date: DateTime.now(),
@@ -772,7 +720,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String currentStatus = d.status;
     String currentLocation = d.location;
     String maintenanceType = d.maintenanceType;
-    String receiverEmployee = d.receiverEmployee;
     final costCtrl = TextEditingController(text: d.cost.toStringAsFixed(0));
     final extCostCtrl = TextEditingController(text: d.externalCost.toStringAsFixed(0));
     final reportCtrl = TextEditingController(text: d.techReport);
@@ -828,12 +775,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         initialValue: city,
                         decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
                         onSaved: (v) => city = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: receiverEmployee,
-                        decoration: const InputDecoration(labelText: 'الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
-                        onSaved: (v) => receiverEmployee = v ?? '',
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -938,7 +879,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               d.clientName = clientName;
                               d.phone = phone;
                               d.city = city;
-                              d.receiverEmployee = receiverEmployee;
                               d.deviceType = deviceType;
                               d.problem = problem;
                               d.accessories = accessories;
@@ -975,7 +915,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           d.phone.contains(_searchQuery) ||
           d.id.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           d.deviceType.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          d.receiverEmployee.contains(_searchQuery) ||
           d.location.toLowerCase().contains(_searchQuery.toLowerCase());
       return matchFilter && matchSearch;
     }).toList();
@@ -1015,6 +954,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                   if (_isMultiSelecting && _selectedTicketIds.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+                      onPressed: _deleteSelectedTickets,
+                      icon: const Icon(Icons.delete, size: 18),
+                      label: Text('حذف (${_selectedTicketIds.length})'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
                       onPressed: _sendMultipleTicketsToCenter,
                       icon: const Icon(Icons.send, size: 18),
@@ -1032,7 +978,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
               children: [
                 TextField(
                   decoration: InputDecoration(
-                    hintText: 'بحث باسم العميل، الهاتف، الموظف، كود التذكرة...',
+                    hintText: 'بحث باسم العميل، الهاتف، كود التذكرة...',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
                     fillColor: const Color(0xFFF8FAFC),
@@ -1160,8 +1106,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               ),
                               const SizedBox(width: 8),
                               Text('الموقع: ${d.location}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey, fontWeight: FontWeight.bold)),
-                              const SizedBox(width: 8),
-                              Text('المسلم: ${d.receiverEmployee}', style: const TextStyle(fontSize: 11, color: Colors.indigo, fontWeight: FontWeight.bold)),
                             ],
                           ),
                           const SizedBox(height: 6),
@@ -1224,75 +1168,97 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       ),
     ];
 
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1E3A8A),
-        elevation: 0,
-        title: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(_centerName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16), overflow: TextOverflow.ellipsis),
-                  const Text('المنظومة الاحترافية لإدارة الصيانة والشبكات', style: TextStyle(color: Colors.white70, fontSize: 10), overflow: TextOverflow.ellipsis),
-                ],
+    // إضافة تحكم في زر الرجوع (Back Button) لمنع الخروج المفاجئ من التطبيق
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (_selectedNavIndex != 0) {
+          setState(() {
+            _selectedNavIndex = 0;
+          });
+        } else {
+          final now = DateTime.now();
+          if (_lastPressedAt == null || now.difference(_lastPressedAt!) > const Duration(seconds: 2)) {
+            _lastPressedAt = now;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('اضغط مرة أخرى للخروج من التطبيق'), duration: Duration(seconds: 2)),
+            );
+          } else {
+            SystemNavigator.pop();
+          }
+        }
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: true,
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF1E3A8A),
+          elevation: 0,
+          title: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_centerName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16), overflow: TextOverflow.ellipsis),
+                    const Text('المنظومة الاحترافية لإدارة الصيانة والشبكات', style: TextStyle(color: Colors.white70, fontSize: 10), overflow: TextOverflow.ellipsis),
+                  ],
+                ),
               ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.volume_up, color: Colors.amberAccent),
-              tooltip: 'اختبار التنبيه الصوتي',
-              onPressed: _triggerSystemAlertSound,
-            ),
-          ],
+              IconButton(
+                icon: const Icon(Icons.volume_up, color: Colors.amberAccent),
+                tooltip: 'اختبار التنبيه الصوتي',
+                onPressed: _triggerSystemAlertSound,
+              ),
+            ],
+          ),
         ),
-      ),
-      body: pages[_selectedNavIndex],
-      floatingActionButton: _selectedNavIndex != 2
-          ? FloatingActionButton.extended(
-              backgroundColor: const Color(0xFF1E3A8A),
-              foregroundColor: Colors.white,
-              onPressed: () {
-                setState(() {
-                  _selectedNavIndex = 2;
-                  _unreadChatCount = 0;
-                });
-              },
+        body: pages[_selectedNavIndex],
+        floatingActionButton: _selectedNavIndex != 2
+            ? FloatingActionButton.extended(
+                backgroundColor: const Color(0xFF1E3A8A),
+                foregroundColor: Colors.white,
+                onPressed: () {
+                  setState(() {
+                    _selectedNavIndex = 2;
+                    _unreadChatCount = 0;
+                  });
+                },
+                icon: Badge(
+                  isLabelVisible: _unreadChatCount > 0,
+                  label: Text('$_unreadChatCount'),
+                  child: const Icon(Icons.chat),
+                ),
+                label: const Text('الدردشة'),
+              )
+            : null,
+        bottomNavigationBar: BottomNavigationBar(
+          currentIndex: _selectedNavIndex,
+          onTap: (index) {
+            setState(() {
+              _selectedNavIndex = index;
+              if (index == 2) _unreadChatCount = 0;
+            });
+          },
+          type: BottomNavigationBarType.fixed,
+          selectedItemColor: const Color(0xFF1E3A8A),
+          unselectedItemColor: Colors.grey,
+          items: [
+            const BottomNavigationBarItem(icon: Icon(Icons.devices), label: 'الأجهزة'),
+            const BottomNavigationBarItem(icon: Icon(Icons.qr_code_scanner), label: 'مسح QR'),
+            BottomNavigationBarItem(
               icon: Badge(
                 isLabelVisible: _unreadChatCount > 0,
                 label: Text('$_unreadChatCount'),
                 child: const Icon(Icons.chat),
               ),
-              label: const Text('الدردشة'),
-            )
-          : null,
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedNavIndex,
-        onTap: (index) {
-          setState(() {
-            _selectedNavIndex = index;
-            if (index == 2) _unreadChatCount = 0;
-          });
-        },
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: const Color(0xFF1E3A8A),
-        unselectedItemColor: Colors.grey,
-        items: [
-          const BottomNavigationBarItem(icon: Icon(Icons.devices), label: 'الأجهزة'),
-          const BottomNavigationBarItem(icon: Icon(Icons.qr_code_scanner), label: 'مسح QR'),
-          BottomNavigationBarItem(
-            icon: Badge(
-              isLabelVisible: _unreadChatCount > 0,
-              label: Text('$_unreadChatCount'),
-              child: const Icon(Icons.chat),
+              label: 'الشات',
             ),
-            label: 'الشات',
-          ),
-          const BottomNavigationBarItem(icon: Icon(Icons.analytics), label: 'التقارير'),
-          const BottomNavigationBarItem(icon: Icon(Icons.settings), label: 'الإعدادات'),
-        ],
+            const BottomNavigationBarItem(icon: Icon(Icons.analytics), label: 'التقارير'),
+            const BottomNavigationBarItem(icon: Icon(Icons.settings), label: 'الإعدادات'),
+          ],
+        ),
       ),
     );
   }
@@ -1443,7 +1409,7 @@ class ReportsDailyView extends StatelessWidget {
             child: ListTile(
               leading: const Icon(Icons.check_circle, color: Colors.green),
               title: Text('#${d.id} - ${d.clientName} (${d.deviceType})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: Text('المسلم: ${d.receiverEmployee} | حساب: ${d.cost.toStringAsFixed(0)} | الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م'),
+              subtitle: Text('حساب العميل: ${d.cost.toStringAsFixed(0)} | خارجي: ${d.externalCost.toStringAsFixed(0)} | الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م'),
               trailing: Text('${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal, fontSize: 14)),
             ),
           )),
@@ -1621,6 +1587,20 @@ class _SettingsViewState extends State<SettingsView> {
     dCtrl = TextEditingController(text: widget.deviceName);
   }
 
+  Future<void> _downloadLatestUpdateManually() async {
+    final url = Uri.parse('https://github.com/monereltahan0-code/aqsa-mobile/releases/latest/download/app-release.apk');
+    try {
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        await launchUrl(url, mode: LaunchMode.platformDefault);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر فتح رابط التحميل المباشر!'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -1657,6 +1637,17 @@ class _SettingsViewState extends State<SettingsView> {
                     onPressed: () => widget.onSave(pCtrl.text.trim(), nCtrl.text.trim(), dCtrl.text.trim()),
                     icon: const Icon(Icons.save),
                     label: const Text('حفظ التعديلات'),
+                  ),
+                  const Divider(height: 30),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF1E3A8A),
+                      side: const BorderSide(color: Color(0xFF1E3A8A), width: 1.5),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    ),
+                    onPressed: _downloadLatestUpdateManually,
+                    icon: const Icon(Icons.system_update),
+                    label: const Text('تحميل وتثبيت آخر تحديث (APK)', style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
