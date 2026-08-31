@@ -49,6 +49,7 @@ class DeviceItem {
   String location;
   String status;
   String maintenanceType;
+  String receiver; // الموظف المستلم
   double externalCost;
   double cost;
   DateTime date;
@@ -67,6 +68,7 @@ class DeviceItem {
     required this.location,
     required this.status,
     this.maintenanceType = 'صيانة داخلية',
+    this.receiver = '',
     this.externalCost = 0.0,
     required this.cost,
     required this.date,
@@ -89,6 +91,7 @@ class DeviceItem {
       'storage_location': location,
       'status': status,
       'maintenance_type': maintenanceType,
+      'received_by': receiver,
       'total_external_cost': externalCost,
       'cost': cost,
       'created_at': date.toIso8601String(),
@@ -110,6 +113,7 @@ class DeviceItem {
       location: map['storage_location'] ?? map['location'] ?? 'استاند - رف 1',
       status: map['status'] ?? 'قيد الفحص (بالمحل)',
       maintenanceType: map['maintenance_type'] ?? map['maintenanceType'] ?? 'صيانة داخلية',
+      receiver: map['received_by'] ?? map['receiver'] ?? '',
       externalCost: (map['total_external_cost'] ?? map['externalCost'] ?? 0.0).toDouble(),
       cost: (map['cost'] ?? 0.0).toDouble(),
       date: map['created_at'] != null ? DateTime.tryParse(map['created_at']) ?? DateTime.now() : DateTime.now(),
@@ -203,67 +207,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void initState() {
     super.initState();
     _loadSettingsAndData();
-    _checkForAppUpdates();
-  }
-
-  Future<void> _checkForAppUpdates() async {
-    try {
-      final response = await http.get(
-        Uri.parse('https://api.github.com/repos/monereltahan0-code/aqsa-mobile/releases/latest'),
-        headers: {'Accept': 'application/vnd.github.v3+json'},
-      ).timeout(const Duration(seconds: 10));
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final String latestTag = data['tag_name'] ?? 'v1.0.4';
-        
-        final String downloadUrl = 'https://github.com/monereltahan0-code/aqsa-mobile/releases/download/$latestTag/app-release.apk';
-
-        int parseVersion(String v) {
-          final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
-          return int.tryParse(clean) ?? 104;
-        }
-
-        const String currentTag = 'v1.0.4'; // تم رفع الإصدار ليتطابق مع آخر إصدار ع جيت هب
-        int latestVersionCode = parseVersion(latestTag);
-        int currentVersionCode = parseVersion(currentTag);
-
-        if (latestVersionCode > currentVersionCode) {
-          if (!mounted) return;
-          showDialog(
-            context: context,
-            builder: (ctx) => Directionality(
-              textDirection: TextDirection.rtl,
-              child: AlertDialog(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                title: const Text('تحديث جديد متوفر!', style: TextStyle(fontWeight: FontWeight.bold)),
-                content: Text('توفر إصدار جديد ($latestTag) من المنظومة. هل تريد تحميله وتثبيته الآن؟'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx), 
-                    child: const Text('لاحقاً', style: TextStyle(color: Colors.grey)),
-                  ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1E3A8A), 
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      final uri = Uri.parse(downloadUrl);
-                      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-                        await launchUrl(uri, mode: LaunchMode.platformDefault);
-                      }
-                    },
-                    child: const Text('تحديث الآن'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-      }
-    } catch (_) {}
+    // تم إلغاء استدعاء رسالة التحديث التلقائي من هنا تماماً عشان متبعتش أي إزعجات
   }
 
   Future<void> _loadSettingsAndData() async {
@@ -293,6 +237,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             location: 'استاند - رف 1',
             status: 'تم التسليم للعميل',
             maintenanceType: 'صيانة خارجية',
+            receiver: 'الإدارة',
             externalCost: 800,
             cost: 1500,
             date: DateTime.now(),
@@ -348,7 +293,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // حذف التذاكر المحددة دفعة واحدة
   void _deleteSelectedTickets() {
     if (_selectedTicketIds.isEmpty) return;
 
@@ -427,6 +371,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 • نوع الجهاز: *${d.deviceType}*
 • العطل المبلغ عنه: ${d.problem}
 • الملحقات المستلمة: ${d.accessories}
+• الموظف المستلم: *${d.receiver.isNotEmpty ? d.receiver : _currentEmployeeDeviceName}*
 
 📌 *متابعة الصيانة:*
 • كود الإيصال: *#${d.id}*
@@ -524,6 +469,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 💻 الجهاز: ${d.deviceType}
 ⚠️ العطل: ${d.problem}
 📍 الموقع: ${d.location} | الحالة: ${d.status}
+👨‍💼 المستلم: ${d.receiver}
 💵 حساب العميل: ${d.cost.toStringAsFixed(0)} ج.م | 💸 تكلفة خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م
 ─────────────────\n''';
     }
@@ -561,6 +507,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String cName = '', phone = '', city = '', type = '', problem = '', location = kStorageLocations.first;
     String accessories = kCommonAccessories.first;
     String maintenanceType = 'صيانة داخلية';
+    String receiver = _currentEmployeeDeviceName; // تعبئة تلقائية باسم الموظف الحالي
     double cost = 0.0;
     double extCost = 0.0;
 
@@ -614,6 +561,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
                         validator: (v) => v!.isEmpty ? 'مطلوب' : null,
                         onSaved: (v) => problem = v!,
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        initialValue: receiver,
+                        decoration: const InputDecoration(labelText: 'اسم الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                        onSaved: (v) => receiver = v ?? _currentEmployeeDeviceName,
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
@@ -687,6 +640,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       location: location,
                       status: 'قيد الفحص (بالمحل)',
                       maintenanceType: maintenanceType,
+                      receiver: receiver,
                       externalCost: extCost,
                       cost: cost,
                       date: DateTime.now(),
@@ -720,6 +674,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String currentStatus = d.status;
     String currentLocation = d.location;
     String maintenanceType = d.maintenanceType;
+    String receiver = d.receiver;
     final costCtrl = TextEditingController(text: d.cost.toStringAsFixed(0));
     final extCostCtrl = TextEditingController(text: d.externalCost.toStringAsFixed(0));
     final reportCtrl = TextEditingController(text: d.techReport);
@@ -789,6 +744,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
                         validator: (v) => v!.isEmpty ? 'مطلوب' : null,
                         onSaved: (v) => problem = v!,
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        initialValue: receiver,
+                        decoration: const InputDecoration(labelText: 'الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                        onSaved: (v) => receiver = v ?? '',
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
@@ -885,6 +846,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               d.status = currentStatus;
                               d.location = currentLocation;
                               d.maintenanceType = maintenanceType;
+                              d.receiver = receiver;
                               d.cost = double.tryParse(costCtrl.text) ?? d.cost;
                               d.externalCost = double.tryParse(extCostCtrl.text) ?? d.externalCost;
                               d.techReport = reportCtrl.text.trim();
@@ -1111,6 +1073,10 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                           const SizedBox(height: 6),
                           Text('الجهاز: ${d.deviceType}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                           Text('العطل: ${d.problem}', style: const TextStyle(color: Color(0xFF374151), fontSize: 13, fontWeight: FontWeight.bold)),
+                          if (d.receiver.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text('المستلم: ${d.receiver}', style: const TextStyle(color: Colors.indigo, fontSize: 12, fontWeight: FontWeight.bold)),
+                          ],
                           const Divider(height: 14),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1168,7 +1134,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       ),
     ];
 
-    // إضافة تحكم في زر الرجوع (Back Button) لمنع الخروج المفاجئ من التطبيق
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
