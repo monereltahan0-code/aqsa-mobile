@@ -49,6 +49,7 @@ class DeviceItem {
   String location;
   String status;
   String maintenanceType;
+  String receiverEmployee; // حقل الموظف المستلم الجديد
   double externalCost;
   double cost;
   DateTime date;
@@ -67,6 +68,7 @@ class DeviceItem {
     required this.location,
     required this.status,
     this.maintenanceType = 'صيانة داخلية',
+    this.receiverEmployee = 'غير محدد',
     this.externalCost = 0.0,
     required this.cost,
     required this.date,
@@ -89,6 +91,7 @@ class DeviceItem {
       'storage_location': location,
       'status': status,
       'maintenance_type': maintenanceType,
+      'receiver_employee': receiverEmployee,
       'total_external_cost': externalCost,
       'cost': cost,
       'created_at': date.toIso8601String(),
@@ -110,6 +113,7 @@ class DeviceItem {
       location: map['storage_location'] ?? map['location'] ?? 'استاند - رف 1',
       status: map['status'] ?? 'قيد الفحص (بالمحل)',
       maintenanceType: map['maintenance_type'] ?? map['maintenanceType'] ?? 'صيانة داخلية',
+      receiverEmployee: map['receiver_employee'] ?? 'غير محدد',
       externalCost: (map['total_external_cost'] ?? map['externalCost'] ?? 0.0).toDouble(),
       cost: (map['cost'] ?? 0.0).toDouble(),
       date: map['created_at'] != null ? DateTime.tryParse(map['created_at']) ?? DateTime.now() : DateTime.now(),
@@ -205,7 +209,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     _checkForAppUpdates();
   }
 
-  // فحص التحديثات التلقائية من جيت هب وتحميل ملف APK مباشرة
   Future<void> _checkForAppUpdates() async {
     try {
       final response = await http.get(
@@ -215,16 +218,15 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        final String latestTag = data['tag_name'] ?? 'v1.0.2';
-        
+        final String latestTag = data['tag_name'] ?? 'v1.0.3';
         final String downloadUrl = 'https://github.com/monereltahan0-code/aqsa-mobile/releases/download/$latestTag/app-release.apk';
 
         int parseVersion(String v) {
           final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
-          return int.tryParse(clean) ?? 102;
+          return int.tryParse(clean) ?? 103;
         }
 
-        const String currentTag = 'v1.0.2';
+        const String currentTag = 'v1.0.3';
         int latestVersionCode = parseVersion(latestTag);
         int currentVersionCode = parseVersion(currentTag);
 
@@ -293,6 +295,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             location: 'استاند - رف 1',
             status: 'تم التسليم للعميل',
             maintenanceType: 'صيانة خارجية',
+            receiverEmployee: 'محمد',
             externalCost: 800,
             cost: 1500,
             date: DateTime.now(),
@@ -409,7 +412,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // معاينة ونسخ وإرسال التذكرة للعميل (بخط واضح وكبير وBold)
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
@@ -432,6 +434,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 • حالة الجهاز: *${d.status}*
 • مكان التخزين: ${d.location}
 • نوع الصيانة: ${d.maintenanceType}
+• الموظف المستلم: *${d.receiverEmployee}*
 
 💰 *الحسابات المالية:*
 • إجمالي مبلغ الصيانة: *${d.cost.toStringAsFixed(0)} ج.م*
@@ -469,8 +472,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                   message,
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 15, // خط كبير وواضح
-                    fontWeight: FontWeight.bold, // خط عريض Bold
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
                     color: Color(0xFF0F172A),
                     height: 1.5,
                   ),
@@ -518,6 +521,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 📍 *الموقع بالمحل:* ${d.location}
 📌 *الحالة:* ${d.status}
 🛠️ *نوع الصيانة:* ${d.maintenanceType}
+👨‍💼 *الموظف المستلم:* ${d.receiverEmployee}
 💵 *حساب العميل (لنا):* ${d.cost.toStringAsFixed(0)} ج.م
 💸 *تكلفة المركز الخارجي:* ${d.externalCost.toStringAsFixed(0)} ج.م
 📈 *صافي الربح:* ${d.netProfit.toStringAsFixed(0)} ج.م
@@ -542,8 +546,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       message += '''
 *${i + 1}) إيصال #${d.id}*
 👤 العميل: ${d.clientName} (${d.phone})
-💻 الجهاز: ${d.deviceType}
-⚠️ العطل: ${d.problem}
+💻 الجهاز: ${d.deviceType} | الموظف: ${d.receiverEmployee}
 📍 الموقع: ${d.location} | الحالة: ${d.status}
 💵 حساب العميل: ${d.cost.toStringAsFixed(0)} ج.م | 💸 تكلفة خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م
 ─────────────────\n''';
@@ -599,6 +602,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String cName = '', phone = '', city = '', type = '', problem = '', location = kStorageLocations.first;
     String accessories = kCommonAccessories.first;
     String maintenanceType = 'صيانة داخلية';
+    String receiverEmployee = _currentEmployeeDeviceName; // تعبئة تلقائية باسم الموظف الحالي
     String notes = '';
     double cost = 0.0;
     double extCost = 0.0;
@@ -641,6 +645,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       TextFormField(
                         decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
                         onSaved: (v) => city = v ?? '',
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        decoration: const InputDecoration(labelText: 'اسم الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                        initialValue: receiverEmployee,
+                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                        onSaved: (v) => receiverEmployee = v!,
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -727,6 +738,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       location: location,
                       status: 'قيد الفحص (بالمحل)',
                       maintenanceType: maintenanceType,
+                      receiverEmployee: receiverEmployee,
                       externalCost: extCost,
                       cost: cost,
                       date: DateTime.now(),
@@ -760,6 +772,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     String currentStatus = d.status;
     String currentLocation = d.location;
     String maintenanceType = d.maintenanceType;
+    String receiverEmployee = d.receiverEmployee;
     final costCtrl = TextEditingController(text: d.cost.toStringAsFixed(0));
     final extCostCtrl = TextEditingController(text: d.externalCost.toStringAsFixed(0));
     final reportCtrl = TextEditingController(text: d.techReport);
@@ -815,6 +828,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         initialValue: city,
                         decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
                         onSaved: (v) => city = v ?? '',
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        initialValue: receiverEmployee,
+                        decoration: const InputDecoration(labelText: 'الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                        onSaved: (v) => receiverEmployee = v ?? '',
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -919,6 +938,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               d.clientName = clientName;
                               d.phone = phone;
                               d.city = city;
+                              d.receiverEmployee = receiverEmployee;
                               d.deviceType = deviceType;
                               d.problem = problem;
                               d.accessories = accessories;
@@ -955,6 +975,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           d.phone.contains(_searchQuery) ||
           d.id.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           d.deviceType.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+          d.receiverEmployee.contains(_searchQuery) ||
           d.location.toLowerCase().contains(_searchQuery.toLowerCase());
       return matchFilter && matchSearch;
     }).toList();
@@ -1011,7 +1032,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
               children: [
                 TextField(
                   decoration: InputDecoration(
-                    hintText: 'بحث باسم العميل، الهاتف، كود التذكرة...',
+                    hintText: 'بحث باسم العميل، الهاتف، الموظف، كود التذكرة...',
                     prefixIcon: const Icon(Icons.search),
                     filled: true,
                     fillColor: const Color(0xFFF8FAFC),
@@ -1139,6 +1160,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               ),
                               const SizedBox(width: 8),
                               Text('الموقع: ${d.location}', style: const TextStyle(fontSize: 11, color: Colors.blueGrey, fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 8),
+                              Text('المسلم: ${d.receiverEmployee}', style: const TextStyle(fontSize: 11, color: Colors.indigo, fontWeight: FontWeight.bold)),
                             ],
                           ),
                           const SizedBox(height: 6),
@@ -1420,7 +1443,7 @@ class ReportsDailyView extends StatelessWidget {
             child: ListTile(
               leading: const Icon(Icons.check_circle, color: Colors.green),
               title: Text('#${d.id} - ${d.clientName} (${d.deviceType})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: Text('حساب العميل: ${d.cost.toStringAsFixed(0)} | خارجي: ${d.externalCost.toStringAsFixed(0)} | الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م'),
+              subtitle: Text('المسلم: ${d.receiverEmployee} | حساب: ${d.cost.toStringAsFixed(0)} | الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م'),
               trailing: Text('${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal, fontSize: 14)),
             ),
           )),
