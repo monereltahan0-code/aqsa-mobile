@@ -215,17 +215,16 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        final String latestTag = data['tag_name'] ?? 'v1.0.1';
+        final String latestTag = data['tag_name'] ?? 'v1.0.2';
         
-        // رابط التحميل المباشر لملف الـ APK من جيت هب
         final String downloadUrl = 'https://github.com/monereltahan0-code/aqsa-mobile/releases/download/$latestTag/app-release.apk';
 
         int parseVersion(String v) {
           final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
-          return int.tryParse(clean) ?? 101;
+          return int.tryParse(clean) ?? 102;
         }
 
-        const String currentTag = 'v1.0.1'; // تم تحديث الإصدار الحالي هنا
+        const String currentTag = 'v1.0.2';
         int latestVersionCode = parseVersion(latestTag);
         int currentVersionCode = parseVersion(currentTag);
 
@@ -410,7 +409,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // معاينة ونسخ وإرسال التذكرة للعميل
+  // معاينة ونسخ وإرسال التذكرة للعميل (بخط واضح وكبير وBold)
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
@@ -451,24 +450,30 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
             children: [
-              const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A)),
+              const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A), size: 28),
               const SizedBox(width: 8),
-              Text('معاينة تذكرة العميل #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Text('معاينة تذكرة العميل #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
             ],
           ),
           content: SizedBox(
-            width: 500,
+            width: 550,
             child: SingleChildScrollView(
               child: Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade300),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.blue.shade200, width: 1.5),
                 ),
                 child: SelectableText(
                   message,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 15, // خط كبير وواضح
+                    fontWeight: FontWeight.bold, // خط عريض Bold
+                    color: Color(0xFF0F172A),
+                    height: 1.5,
+                  ),
                 ),
               ),
             ),
@@ -482,17 +487,17 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                   const SnackBar(content: Text('تم نسخ نص التذكرة بنجاح!'), backgroundColor: Colors.green),
                 );
               },
-              icon: const Icon(Icons.copy, size: 18),
-              label: const Text('نسخ النص'),
+              icon: const Icon(Icons.copy, size: 20),
+              label: const Text('نسخ النص', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
             ),
             ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
               onPressed: () {
                 Navigator.pop(ctx);
                 _launchWhatsApp(d.phone, message);
               },
-              icon: const Icon(Icons.send, size: 18),
-              label: const Text('إرسال عبر الواتساب'),
+              icon: const Icon(Icons.send, size: 20),
+              label: const Text('إرسال عبر الواتساب', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -896,8 +901,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         onPressed: () => _makePhoneCall(d.phone),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.chat, color: Colors.green),
-                        tooltip: 'إرسال واتساب',
+                        icon: const Icon(Icons.receipt_long, color: Colors.green),
+                        tooltip: 'معاينة وإرسال التذكرة الاحترافية للعميل',
                         onPressed: () => _sendProfessionalCustomerTicket(d),
                       ),
                     ],
