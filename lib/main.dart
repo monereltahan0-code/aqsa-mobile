@@ -202,6 +202,67 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void initState() {
     super.initState();
     _loadSettingsAndData();
+    _checkForAppUpdates();
+  }
+
+  // فحص التحديثات التلقائية من جيت هب بشكل دقيق وصحيح
+  Future<void> _checkForAppUpdates() async {
+    try {
+      final response = await http.get(
+        Uri.parse('https://api.github.com/repos/monereltahan0-code/aqsa-mobile/releases/latest'),
+        headers: {'Accept': 'application/vnd.github.v3+json'},
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final String latestTag = data['tag_name'] ?? 'v1.0.0';
+        final String downloadUrl = data['html_url'] ?? '';
+
+        int parseVersion(String v) {
+          final clean = v.replaceAll(RegExp(r'[^0-9]'), '');
+          return int.tryParse(clean) ?? 100;
+        }
+
+        const String currentTag = 'v1.0.0';
+        int latestVersionCode = parseVersion(latestTag);
+        int currentVersionCode = parseVersion(currentTag);
+
+        if (latestVersionCode > currentVersionCode && downloadUrl.isNotEmpty) {
+          if (!mounted) return;
+          showDialog(
+            context: context,
+            builder: (ctx) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: AlertDialog(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                title: const Text('تحديث جديد متوفر!', style: TextStyle(fontWeight: FontWeight.bold)),
+                content: Text('توفر إصدار جديد ($latestTag) من المنظومة. هل تريد الانتقال للتحميل؟'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx), 
+                    child: const Text('لاحقاً', style: TextStyle(color: Colors.grey)),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1E3A8A), 
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      final uri = Uri.parse(downloadUrl);
+                      if (await canLaunchUrl(uri)) {
+                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+                    child: const Text('تحديث الآن'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadSettingsAndData() async {
@@ -301,10 +362,9 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // فتح واتساب (عادي أو أعمال تلقائياً)
   Future<void> _launchWhatsApp(String phone, String message) async {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.isEmpty || cleanPhone.length < 10) {
+    if (cleanPhone.isEmpty || cleanPhone.length < 8) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('رقم هاتف العميل غير صحيح أو غير مسجل!'), backgroundColor: Colors.red),
       );
@@ -312,13 +372,18 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
 
     final formattedPhone = cleanPhone.startsWith('01') ? '2$cleanPhone' : cleanPhone;
-    final url = Uri.parse('https://wa.me/$formattedPhone?text=${Uri.encodeComponent(message)}');
+    final encodedMessage = Uri.encodeComponent(message);
+    
+    final uriWeb = Uri.parse('https://wa.me/$formattedPhone?text=$encodedMessage');
+    final uriIntent = Uri.parse('whatsapp://send?phone=$formattedPhone&text=$encodedMessage');
 
     try {
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (await canLaunchUrl(uriIntent)) {
+        await launchUrl(uriIntent, mode: LaunchMode.externalApplication);
+      } else if (await canLaunchUrl(uriWeb)) {
+        await launchUrl(uriWeb, mode: LaunchMode.externalApplication);
       } else {
-        throw 'Could not launch';
+        throw 'Could not launch WhatsApp';
       }
     } catch (_) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -327,7 +392,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // إجراء مكالمة هاتفية عادية للعميل
   Future<void> _makePhoneCall(String phone) async {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     final url = Uri.parse('tel:$cleanPhone');
@@ -344,7 +408,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // تذكرة احترافية كاملة ومفصلة للعميل
+  // عرض وإرسال تذكرة احترافية للعميل مع معاينة واضحة وزر نسخ وإرسال
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
@@ -376,10 +440,64 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 ━━━━━━━━━━━━━━━━━━━━━
 شكراً لثقتكم الغالية في خدماتنا! يسعدنا دائماً خدمتكم والتواصل معكم. 🛠️📞
 ''';
-    _launchWhatsApp(d.phone, message);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A)),
+              const SizedBox(width: 8),
+              Text('معاينة تذكرة العميل #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ],
+          ),
+          content: SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: SelectableText(
+                  message,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4),
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: message));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('تم نسخ نص التذكرة بنجاح!'), backgroundColor: Colors.green),
+                );
+              },
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('نسخ النص'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _launchWhatsApp(d.phone, message);
+              },
+              icon: const Icon(Icons.send, size: 18),
+              label: const Text('إرسال عبر الواتساب'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
-  // إرسال تقارير التذاكر لمركز الصيانة
   void _sendToCenterWhatsApp(DeviceItem d) {
     final message = '''
 🛠️ *تقرير صيانة موجه لمركز الصيانة - $_centerName*
@@ -402,7 +520,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     _launchWhatsApp(_centerPhone, message);
   }
 
-  // إرسال عدة تذاكر مرة واحدة لمركز الصيانة (اختيار متعدد بالضغط المطول)
   void _sendMultipleTicketsToCenter() {
     if (_selectedTicketIds.isEmpty) return;
 
@@ -416,7 +533,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     for (int i = 0; i < selectedItems.length; i++) {
       final d = selectedItems[i];
       message += '''
-*${i + 1}) إيصال #{d.id}*
+*${i + 1}) إيصال #${d.id}*
 👤 العميل: ${d.clientName} (${d.phone})
 💻 الجهاز: ${d.deviceType}
 ⚠️ العطل: ${d.problem}
@@ -433,7 +550,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     });
   }
 
-  // إصدار صوت تنبيه قوي واهتزاز واضح
   void _triggerSystemAlertSound() {
     SystemSound.play(SystemSoundType.alert);
     HapticFeedback.vibrate();
@@ -999,7 +1115,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.receipt_long, color: Colors.green, size: 20),
-                                      tooltip: 'إرسال التذكرة الاحترافية للعميل',
+                                      tooltip: 'معاينة وإرسال التذكرة الاحترافية للعميل',
                                       onPressed: () => _sendProfessionalCustomerTicket(d),
                                     ),
                                   ],
