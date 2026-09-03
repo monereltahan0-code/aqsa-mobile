@@ -49,11 +49,12 @@ class DeviceItem {
   String location;
   String status;
   String maintenanceType;
-  String receiver; // الموظف المستلم
+  String receiver;
   double externalCost;
   double cost;
   DateTime date;
   List<String> journeyLog;
+  bool isOfflinePending; // خاصية لتمييز التذاكر المحلية بانتظار المزامنة
 
   DeviceItem({
     required this.id,
@@ -73,6 +74,7 @@ class DeviceItem {
     required this.cost,
     required this.date,
     List<String>? journeyLog,
+    this.isOfflinePending = false,
   }) : journeyLog = journeyLog ?? ['استلام الجهاز ودخوله المركز'];
 
   double get netProfit => cost - externalCost;
@@ -96,6 +98,7 @@ class DeviceItem {
       'cost': cost,
       'created_at': date.toIso8601String(),
       'journeyLog': journeyLog,
+      'isOfflinePending': isOfflinePending,
     };
   }
 
@@ -118,6 +121,7 @@ class DeviceItem {
       cost: (map['cost'] ?? 0.0).toDouble(),
       date: map['created_at'] != null ? DateTime.tryParse(map['created_at']) ?? DateTime.now() : DateTime.now(),
       journeyLog: List<String>.from(map['journeyLog'] ?? ['استلام الجهاز']),
+      isOfflinePending: map['isOfflinePending'] ?? false,
     );
   }
 }
@@ -157,14 +161,21 @@ const List<String> kStorageLocations = [
   'مكتبة - رف 2',
 ];
 
-const List<String> kCommonAccessories = [
-  'بدون ملحقات',
-  'شاحن أصلي',
+const List<String> kDeviceTypesList = [
+  'لاب توب',
+  'كيسه',
+  'شاشه',
+  'طابعه',
+  'أخرى',
+];
+
+const List<String> kCommonAccessoriesList = [
+  'شاحن كامل',
+  'شاحن بدون كابل',
+  'شنطه',
   'كابل باور',
-  'كابل داتا / USB',
-  'جراب / شنطة',
   'ماوس / كيبورد',
-  'هارد خارجي / فلاشة',
+  'وصلة داتا / USB',
 ];
 
 class DesktopProDashboard extends StatefulWidget {
@@ -185,7 +196,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   final Set<String> _selectedTicketIds = {};
   bool _isMultiSelecting = false;
 
-  String _centerPhone = "01012345678";
+  String _centerPhone = "01012345678"; // رقم المحل الثابت للعملاء
+  String _externalCenterPhone = "01111111111"; // رقم مركز الصيانة الخارجي الجديد
   String _centerName = "مركز صيانة شركة الاقصى";
   String _currentEmployeeDeviceName = "موبايل المحل";
 
@@ -207,13 +219,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void initState() {
     super.initState();
     _loadSettingsAndData();
-    // تم إلغاء استدعاء رسالة التحديث التلقائي من هنا تماماً عشان متبعتش أي إزعجات
   }
 
   Future<void> _loadSettingsAndData() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       _centerPhone = prefs.getString('saved_center_phone') ?? "01012345678";
+      _externalCenterPhone = prefs.getString('saved_external_phone') ?? "01111111111";
       _centerName = prefs.getString('saved_center_name') ?? "مركز صيانة شركة الاقصى";
       _currentEmployeeDeviceName = prefs.getString('saved_device_name') ?? "موبايل المحل";
     });
@@ -224,27 +236,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       setState(() {
         _devices = decoded.map((e) => DeviceItem.fromJson(e)).toList();
       });
-    } else {
-      setState(() {
-        _devices = [
-          DeviceItem(
-            id: '1',
-            clientName: 'أحمد محمود',
-            phone: '01012345678',
-            deviceType: 'Laptop Dell G15',
-            problem: 'تغيير شاشة وصيانة دائرة الباور',
-            accessories: 'شاحن أصلي',
-            location: 'استاند - رف 1',
-            status: 'تم التسليم للعميل',
-            maintenanceType: 'صيانة خارجية',
-            receiver: 'الإدارة',
-            externalCost: 800,
-            cost: 1500,
-            date: DateTime.now(),
-          ),
-        ];
-      });
-      _saveLocally();
     }
     _pullCloudData();
   }
@@ -255,13 +246,15 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     await prefs.setString('aqsa_offline_vault', encoded);
   }
 
-  Future<void> _saveSettingsToPrefs(String phone, String name, String deviceName) async {
+  Future<void> _saveSettingsToPrefs(String phone, String extPhone, String name, String deviceName) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('saved_center_phone', phone);
+    await prefs.setString('saved_external_phone', extPhone);
     await prefs.setString('saved_center_name', name);
     await prefs.setString('saved_device_name', deviceName);
   }
 
+  // نظام دمج سحابي ذكي يحمي التذاكر المحلية غير المزامنة (offline_queue) من الضياع
   Future<void> _pullCloudData() async {
     setState(() => _isSyncing = true);
     try {
@@ -269,8 +262,23 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       if (response.statusCode == 200) {
         final List cloudList = json.decode(response.body);
         if (cloudList.isNotEmpty) {
+          final cloudDevices = cloudList.map((e) => DeviceItem.fromJson(e)).toList();
+          
           setState(() {
-            _devices = cloudList.map((e) => DeviceItem.fromJson(e)).toList();
+            // نحافظ على الأجهزة المحلية التي لم ترفع بعد لعدم فقدانها
+            final pendingOffline = _devices.where((d) => d.isOfflinePending).toList();
+            
+            // دمج العناصر بدون تكرار
+            final Map<String, DeviceItem> mergedMap = {};
+            for (var d in cloudDevices) {
+              mergedMap[d.id] = d;
+            }
+            for (var d in pendingOffline) {
+              mergedMap[d.id] = d; // الأ المحلي المعلق له الأولوية
+            }
+            
+            _devices = mergedMap.values.toList();
+            _devices.sort((a, b) => b.date.compareTo(a.date));
           });
           _saveLocally();
         }
@@ -283,11 +291,16 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   Future<void> _pushCloudData() async {
     setState(() => _isSyncing = true);
     try {
+      // إزالة علامة التعليق عند الرفع الناجح للسحاب
+      for (var d in _devices) {
+        d.isOfflinePending = false;
+      }
       await http.post(
         Uri.parse(_cloudVaultUrl),
         headers: {'Content-Type': 'application/json'},
         body: json.encode(_devices.map((e) => e.toJson()).toList()),
       ).timeout(const Duration(seconds: 15));
+      _saveLocally();
     } catch (_) {} finally {
       setState(() => _isSyncing = false);
     }
@@ -330,7 +343,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
   Future<void> _launchWhatsApp(String phone, String message) async {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.isEmpty || cleanPhone.length < 8) return;
+    if (cleanPhone.isEmpty || cleanPhone.length < 8) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('رقم الهاتف غير صالح أو غير مسجل في الإعدادات!'), backgroundColor: Colors.red),
+      );
+      return;
+    }
 
     final formattedPhone = cleanPhone.startsWith('01') ? '2$cleanPhone' : cleanPhone;
     final encodedMessage = Uri.encodeComponent(message);
@@ -355,11 +373,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     } catch (_) {}
   }
 
+  // إرسال التذكرة الاحترافية عبر رقمك الثابت للعميل
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
-       🌟 *$_centerName* 🌟
-       📄 *إيصال استلام وتذكرة صيانة*
+      🌟 *$_centerName* 🌟
+      📄 *إيصال استلام وتذكرة صيانة*
 ╚═══════════════════════╝
 
 👤 *بيانات العميل:*
@@ -388,77 +407,18 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 شكراً لثقتكم الغالية في خدماتنا! يسعدنا دائماً خدمتكم والتواصل معكم. 🛠️📞
 ''';
 
-    showDialog(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A), size: 28),
-              const SizedBox(width: 8),
-              Text('معاينة تذكرة العميل #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-            ],
-          ),
-          content: SizedBox(
-            width: 550,
-            child: SingleChildScrollView(
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.blue.shade200, width: 1.5),
-                ),
-                child: SelectableText(
-                  message,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton.icon(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: message));
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('تم نسخ نص التذكرة بنجاح!'), backgroundColor: Colors.green),
-                );
-              },
-              icon: const Icon(Icons.copy, size: 20),
-              label: const Text('نسخ النص', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-            ),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
-              onPressed: () {
-                Navigator.pop(ctx);
-                _launchWhatsApp(d.phone, message);
-              },
-              icon: const Icon(Icons.send, size: 20),
-              label: const Text('إرسال عبر الواتساب', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      ),
-    );
+    _launchWhatsApp(d.phone, message);
   }
 
+  // إرسال التقرير المخصص لمركز الصيانة الخارجي بالرقم المحدد والملحقات المتعددة
   void _sendMultipleTicketsToCenter() {
     if (_selectedTicketIds.isEmpty) return;
 
     final selectedItems = _devices.where((d) => _selectedTicketIds.contains(d.id)).toList();
     
     String message = '''
-🛠️ *قائمة أجهزة صيانة محولة لمركز الصيانة (${selectedItems.length} أجهزة)*
-من خلال الموظف / الجهاز: *$_currentEmployeeDeviceName*
+🛠️ *قائمة أجهزة صيانة محولة لمركز الصيانة الخارجي (${selectedItems.length} أجهزة)*
+المحول بواسطة: *$_currentEmployeeDeviceName*
 ━━━━━━━━━━━━━━━━━\n''';
 
     for (int i = 0; i < selectedItems.length; i++) {
@@ -466,7 +426,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       message += '''
 *${i + 1}) إيصال #${d.id}*
 👤 العميل: ${d.clientName} (${d.phone})
-💻 الجهاز: ${d.deviceType}
+💻 نوع الجهاز: ${d.deviceType}
+🔌 الملحقات المستلمة: ${d.accessories}
 ⚠️ العطل: ${d.problem}
 📍 الموقع: ${d.location} | الحالة: ${d.status}
 👨‍💼 المستلم: ${d.receiver}
@@ -474,7 +435,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 ─────────────────\n''';
     }
 
-    _launchWhatsApp(_centerPhone, message);
+    _launchWhatsApp(_externalCenterPhone, message);
 
     setState(() {
       _selectedTicketIds.clear();
@@ -485,6 +446,9 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void _triggerSystemAlertSound() {
     SystemSound.play(SystemSoundType.alert);
     HapticFeedback.vibrate();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('🔔 تم تشغيل نغمة التنبيه الصوتي بنجاح!'), duration: Duration(milliseconds: 1200)),
+    );
   }
 
   Color _getStatusBgColor(String status) {
@@ -502,12 +466,14 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
+  // شاشة إضافة جهاز مع دعم اختيار نوع الجهاز والملحقات المتعددة بالـ Checkboxes
   void _showAddDeviceModal() {
     final fKey = GlobalKey<FormState>();
-    String cName = '', phone = '', city = '', type = '', problem = '', location = kStorageLocations.first;
-    String accessories = kCommonAccessories.first;
+    String cName = '', phone = '', city = '', problem = '', location = kStorageLocations.first;
+    String deviceType = kDeviceTypesList.first;
+    List<String> selectedAccessories = [];
     String maintenanceType = 'صيانة داخلية';
-    String receiver = _currentEmployeeDeviceName; // تعبئة تلقائية باسم الموظف الحالي
+    String receiver = _currentEmployeeDeviceName;
     double cost = 0.0;
     double extCost = 0.0;
 
@@ -532,6 +498,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                   key: fKey,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       TextFormField(
                         decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
@@ -551,16 +518,40 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         onSaved: (v) => city = v ?? '',
                       ),
                       const SizedBox(height: 10),
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'نوع وموديل الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => type = v!,
+                      DropdownButtonFormField<String>(
+                        decoration: const InputDecoration(labelText: 'نوع الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
+                        value: deviceType,
+                        items: kDeviceTypesList.map((dt) => DropdownMenuItem(value: dt, child: Text(dt))).toList(),
+                        onChanged: (v) => setDState(() => deviceType = v!),
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
                         decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
                         validator: (v) => v!.isEmpty ? 'مطلوب' : null,
                         onSaved: (v) => problem = v!,
+                      ),
+                      const SizedBox(height: 10),
+                      const Text('الملحقات المستلمة (اختر ما يناسب):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8.0,
+                        runSpacing: 4.0,
+                        children: kCommonAccessoriesList.map((acc) {
+                          final isChecked = selectedAccessories.contains(acc);
+                          return FilterChip(
+                            label: Text(acc, style: const TextStyle(fontSize: 12)),
+                            selected: isChecked,
+                            onSelected: (bool selected) {
+                              setDState(() {
+                                if (selected) {
+                                  selectedAccessories.add(acc);
+                                } else {
+                                  selectedAccessories.remove(acc);
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -577,14 +568,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                           DropdownMenuItem(value: 'صيانة خارجية', child: Text('صيانة خارجية')),
                         ],
                         onChanged: (v) => setDState(() => maintenanceType = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'الملحقات المستلمة', prefixIcon: Icon(Icons.cable), border: OutlineInputBorder()),
-                        value: accessories,
-                        isExpanded: true,
-                        items: kCommonAccessories.map((a) => DropdownMenuItem(value: a, child: Text(a, style: const TextStyle(fontSize: 13)))).toList(),
-                        onChanged: (v) => setDState(() => accessories = v!),
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
@@ -628,15 +611,17 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                 onPressed: () {
                   if (fKey.currentState!.validate()) {
                     fKey.currentState!.save();
-                    final newId = (_devices.isNotEmpty ? (int.tryParse(_devices.first.id) ?? 0) + 1 : 1).toString();
+                    final newId = (_devices.isNotEmpty ? (int.tryParse(_devices.first.id) ?? 1000) + 1 : 1001).toString();
+                    final accessoriesString = selectedAccessories.isEmpty ? 'بدون ملحقات' : selectedAccessories.join('، ');
+                    
                     final newItem = DeviceItem(
                       id: newId,
                       clientName: cName,
                       phone: phone,
                       city: city,
-                      deviceType: type,
+                      deviceType: deviceType,
                       problem: problem,
-                      accessories: accessories,
+                      accessories: accessoriesString,
                       location: location,
                       status: 'قيد الفحص (بالمحل)',
                       maintenanceType: maintenanceType,
@@ -644,6 +629,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       externalCost: extCost,
                       cost: cost,
                       date: DateTime.now(),
+                      isOfflinePending: true, // علامة بأنها تذكرة محلية جديدة
                     );
                     setState(() {
                       _devices.insert(0, newItem);
@@ -732,11 +718,11 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         onSaved: (v) => city = v ?? '',
                       ),
                       const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: deviceType,
-                        decoration: const InputDecoration(labelText: 'نوع وموديل الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => deviceType = v!,
+                      DropdownButtonFormField<String>(
+                        decoration: const InputDecoration(labelText: 'نوع الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
+                        value: kDeviceTypesList.contains(deviceType) ? deviceType : kDeviceTypesList.first,
+                        items: kDeviceTypesList.map((dt) => DropdownMenuItem(value: dt, child: Text(dt))).toList(),
+                        onChanged: (v) => setDState(() => deviceType = v!),
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -744,6 +730,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                         decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
                         validator: (v) => v!.isEmpty ? 'مطلوب' : null,
                         onSaved: (v) => problem = v!,
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        initialValue: accessories,
+                        decoration: const InputDecoration(labelText: 'الملحقات المستلمة', prefixIcon: Icon(Icons.cable), border: OutlineInputBorder()),
+                        onSaved: (v) => accessories = v ?? '',
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
@@ -823,7 +815,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.receipt_long, color: Colors.green),
-                        tooltip: 'معاينة وإرسال التذكرة الاحترافية للعميل',
+                        tooltip: 'إرسال التذكرة الاحترافية للعميل عبر الواتساب',
                         onPressed: () => _sendProfessionalCustomerTicket(d),
                       ),
                     ],
@@ -850,6 +842,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               d.cost = double.tryParse(costCtrl.text) ?? d.cost;
                               d.externalCost = double.tryParse(extCostCtrl.text) ?? d.externalCost;
                               d.techReport = reportCtrl.text.trim();
+                              d.isOfflinePending = true;
                             });
                             _saveLocally();
                             _pushCloudData();
@@ -904,7 +897,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                     icon: _isSyncing 
                         ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) 
                         : const Icon(Icons.sync, size: 18),
-                    label: const Text('مزامنة سحابية'),
+                    label: const Text('مزامنة'),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
@@ -913,7 +906,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                     icon: const Icon(Icons.cloud_upload, size: 18),
                     label: const Text('رفع البيانات'),
                   ),
-                  if (_isMultiSelecting && _selectedTicketIds.isNotEmpty) ...[
+                  if (_selectedMultiSelectingCheck()) ...[
                     const SizedBox(width: 8),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
@@ -926,7 +919,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
                       onPressed: _sendMultipleTicketsToCenter,
                       icon: const Icon(Icons.send, size: 18),
-                      label: Text('إرسال (${_selectedTicketIds.length}) للمركز'),
+                      label: Text('إرسال (${_selectedTicketIds.length}) للمركز الخارجي'),
                     ),
                   ],
                 ],
@@ -975,9 +968,19 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             child: ListView.builder(
               padding: const EdgeInsets.all(10),
               itemCount: filteredDevices.length,
+              itemCount: filteredDevices.length,
               itemBuilder: (ctx, idx) {
                 final d = filteredDevices[idx];
                 final isSelected = _selectedTicketIds.contains(d.id);
+
+                // فحص الذكاء الزمني: لو عدى أكتر من يومين والجهاز لسه مش مسلّم للعميل
+                bool isDelayed = false;
+                try {
+                  final diff = DateTime.now().difference(d.date).inHours;
+                  if (diff > 48 && d.status != 'تم التسليم للعميل' && d.status != 'تعذر الإصلاح') {
+                    isDelayed = true;
+                  }
+                } catch (_) {}
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -985,7 +988,10 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                   color: isSelected ? Colors.blue.shade50 : Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: isSelected ? const Color(0xFF1E3A8A) : Colors.transparent, width: 2),
+                    side: BorderSide(
+                      color: isDelayed ? Colors.red : (isSelected ? const Color(0xFF1E3A8A) : Colors.transparent), 
+                      width: isDelayed ? 2 : (isSelected ? 2 : 0)
+                    ),
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
@@ -1026,6 +1032,20 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                               Expanded(
                                 child: Text(d.clientName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14), overflow: TextOverflow.ellipsis),
                               ),
+                              if (d.isOfflinePending)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(color: Colors.amber.shade100, borderRadius: BorderRadius.circular(4)),
+                                  child: const Text('محلي ⏳', style: TextStyle(fontSize: 10, color: Colors.brown, fontWeight: FontWeight.bold)),
+                                ),
+                              if (isDelayed)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(color: Colors.red.shade100, borderRadius: BorderRadius.circular(4)),
+                                  child: const Text('⚠️ متأخر (> يومين)', style: TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold)),
+                                ),
                               if (_isMultiSelecting)
                                 Checkbox(
                                   value: isSelected,
@@ -1046,12 +1066,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                                   children: [
                                     IconButton(
                                       icon: const Icon(Icons.call, color: Colors.blue, size: 20),
-                                      tooltip: 'اتصال بالعميل',
+                                      tooltip: 'اتصال هاتفي',
                                       onPressed: () => _makePhoneCall(d.phone),
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.receipt_long, color: Colors.green, size: 20),
-                                      tooltip: 'معاينة وإرسال التذكرة الاحترافية للعميل',
+                                      tooltip: 'إرسال التذكرة للعميل',
                                       onPressed: () => _sendProfessionalCustomerTicket(d),
                                     ),
                                   ],
@@ -1071,7 +1091,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text('الجهاز: ${d.deviceType}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                          Text('الجهاز: ${d.deviceType} | الملحقات: ${d.accessories}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                           Text('العطل: ${d.problem}', style: const TextStyle(color: Color(0xFF374151), fontSize: 13, fontWeight: FontWeight.bold)),
                           if (d.receiver.isNotEmpty) ...[
                             const SizedBox(height: 4),
@@ -1083,7 +1103,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                             children: [
                               Text('حساب العميل: ${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12)),
                               Text('خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 12)),
-                              Text('صافي الربح: ${d.netProfit.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Color(0xFF1E3A8A), fontWeight: FontWeight.bold, fontSize: 12)),
+                              Text('الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Color(0xFF1E3A8A), fontWeight: FontWeight.bold, fontSize: 12)),
                             ],
                           ),
                         ],
@@ -1120,16 +1140,18 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       ReportsDailyView(devices: _devices),
       SettingsView(
         phone: _centerPhone,
+        extPhone: _externalCenterPhone,
         name: _centerName,
         deviceName: _currentEmployeeDeviceName,
-        onSave: (p, n, dName) {
+        onSave: (p, extP, n, dName) {
           setState(() {
             _centerPhone = p;
+            _externalCenterPhone = extP;
             _centerName = n;
             _currentEmployeeDeviceName = dName;
           });
-          _saveSettingsToPrefs(p, n, dName);
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الإعدادات وهوية الجهاز بنجاح'), backgroundColor: Colors.green));
+          _saveSettingsToPrefs(p, extP, n, dName);
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الإعدادات وأرقام الواتساب بنجاح'), backgroundColor: Colors.green));
         },
       ),
     ];
@@ -1173,7 +1195,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
               ),
               IconButton(
                 icon: const Icon(Icons.volume_up, color: Colors.amberAccent),
-                tooltip: 'اختبار التنبيه الصوتي',
+                tooltip: 'اختبار النغمة والتنبيه الصوتي',
                 onPressed: _triggerSystemAlertSound,
               ),
             ],
@@ -1227,8 +1249,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       ),
     );
   }
+
+  bool _selectedMultiSelectingCheck() {
+    return _isMultiSelecting && _selectedTicketIds.isNotEmpty;
+  }
 }
 
+// شاشة مسح QR المحدثة عبر الكاميرا والبحث اليدوي
 class LiveQRScannerView extends StatefulWidget {
   final Function(String) onScan;
   const LiveQRScannerView({super.key, required this.onScan});
@@ -1286,6 +1313,7 @@ class _LiveQRScannerViewState extends State<LiveQRScannerView> {
                           icon: const Icon(Icons.flash_on, color: Colors.white),
                           onPressed: () => cameraController.toggleTorch(),
                         ),
+                        const SizedBox(width: 12),
                         IconButton(
                           icon: const Icon(Icons.cameraswitch, color: Colors.white),
                           onPressed: () => cameraController.switchCamera(),
@@ -1367,7 +1395,7 @@ class ReportsDailyView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          const Text('تفاصيل الأجهزة المحصلة والمنتهية اليوم:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          const Text('تفاصيل الأجهزة المحصلة والمنتهية:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           const SizedBox(height: 10),
           ...delivered.map((d) => Card(
             margin: const EdgeInsets.only(bottom: 8),
@@ -1460,7 +1488,6 @@ class _InternalChatViewState extends State<InternalChatView> {
                         : (m.isMe ? const Color(0xFF1E3A8A) : Colors.white),
                     borderRadius: BorderRadius.circular(12),
                     border: m.isUrgentAlert ? Border.all(color: Colors.red, width: 1.5) : null,
-                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4)],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1476,14 +1503,6 @@ class _InternalChatViewState extends State<InternalChatView> {
                           ],
                         ],
                       ),
-                      if (m.targetDeviceId != null) ...[
-                        const SizedBox(height: 4),
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(color: m.isMe ? Colors.white12 : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
-                          child: Text('طلب تذكرة: ${m.targetDeviceId}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: m.isMe ? Colors.white : Colors.black87)),
-                        ),
-                      ],
                       if (m.text.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(m.text, style: TextStyle(color: m.isMe ? Colors.white : Colors.black87, fontSize: 13)),
@@ -1505,7 +1524,7 @@ class _InternalChatViewState extends State<InternalChatView> {
                   child: TextField(
                     controller: ctrl,
                     decoration: const InputDecoration(
-                      hintText: 'اكتب رسالة...',
+                      hintText: 'اكتب رسالة لفريق العمل...',
                       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                       border: OutlineInputBorder(),
                     ),
@@ -1529,11 +1548,12 @@ class _InternalChatViewState extends State<InternalChatView> {
 
 class SettingsView extends StatefulWidget {
   final String phone;
+  final String extPhone;
   final String name;
   final String deviceName;
-  final Function(String, String, String) onSave;
+  final Function(String, String, String, String) onSave;
 
-  const SettingsView({super.key, required this.phone, required this.name, required this.deviceName, required this.onSave});
+  const SettingsView({super.key, required this.phone, required this.extPhone, required this.name, required this.deviceName, required this.onSave});
 
   @override
   State<SettingsView> createState() => _SettingsViewState();
@@ -1541,6 +1561,7 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView> {
   late TextEditingController pCtrl;
+  late TextEditingController extPCtrl;
   late TextEditingController nCtrl;
   late TextEditingController dCtrl;
 
@@ -1548,22 +1569,9 @@ class _SettingsViewState extends State<SettingsView> {
   void initState() {
     super.initState();
     pCtrl = TextEditingController(text: widget.phone);
+    extPCtrl = TextEditingController(text: widget.extPhone);
     nCtrl = TextEditingController(text: widget.name);
     dCtrl = TextEditingController(text: widget.deviceName);
-  }
-
-  Future<void> _downloadLatestUpdateManually() async {
-    final url = Uri.parse('https://github.com/monereltahan0-code/aqsa-mobile/releases/latest/download/app-release.apk');
-    try {
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-        await launchUrl(url, mode: LaunchMode.platformDefault);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر فتح رابط التحميل المباشر!'), backgroundColor: Colors.red),
-      );
-    }
   }
 
   @override
@@ -1573,7 +1581,7 @@ class _SettingsViewState extends State<SettingsView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('إعدادات النظام وهوية الجهاز', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
+          const Text('إعدادات النظام وأرقام التواصل', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
           const SizedBox(height: 12),
           Card(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1594,25 +1602,20 @@ class _SettingsViewState extends State<SettingsView> {
                   TextField(
                     controller: pCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'رقم هاتف / واتساب مركز الصيانة الثابت', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
+                    decoration: const InputDecoration(labelText: 'رقم هاتف / واتساب المحل الثابت (للعملاء)', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: extPCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'رقم مركز الصيانة الخارجي (للتحويل)', prefixIcon: Icon(Icons.phone_forwarded), border: OutlineInputBorder()),
                   ),
                   const SizedBox(height: 20),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12)),
-                    onPressed: () => widget.onSave(pCtrl.text.trim(), nCtrl.text.trim(), dCtrl.text.trim()),
+                    onPressed: () => widget.onSave(pCtrl.text.trim(), extPCtrl.text.trim(), nCtrl.text.trim(), dCtrl.text.trim()),
                     icon: const Icon(Icons.save),
-                    label: const Text('حفظ التعديلات'),
-                  ),
-                  const Divider(height: 30),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF1E3A8A),
-                      side: const BorderSide(color: Color(0xFF1E3A8A), width: 1.5),
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                    ),
-                    onPressed: _downloadLatestUpdateManually,
-                    icon: const Icon(Icons.system_update),
-                    label: const Text('تحميل وتثبيت آخر تحديث (APK)', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: const Text('حفظ الإعدادات والأرقام'),
                   ),
                 ],
               ),
