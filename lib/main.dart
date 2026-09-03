@@ -54,7 +54,7 @@ class DeviceItem {
   double cost;
   DateTime date;
   List<String> journeyLog;
-  bool isOfflinePending; // خاصية لتمييز التذاكر المحلية بانتظار المزامنة
+  bool isOfflinePending;
 
   DeviceItem({
     required this.id,
@@ -196,8 +196,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   final Set<String> _selectedTicketIds = {};
   bool _isMultiSelecting = false;
 
-  String _centerPhone = "01012345678"; // رقم المحل الثابت للعملاء
-  String _externalCenterPhone = "01111111111"; // رقم مركز الصيانة الخارجي الجديد
+  String _centerPhone = "01012345678";
+  String _externalCenterPhone = "01111111111";
   String _centerName = "مركز صيانة شركة الاقصى";
   String _currentEmployeeDeviceName = "موبايل المحل";
 
@@ -254,7 +254,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     await prefs.setString('saved_device_name', deviceName);
   }
 
-  // نظام دمج سحابي ذكي يحمي التذاكر المحلية غير المزامنة (offline_queue) من الضياع
   Future<void> _pullCloudData() async {
     setState(() => _isSyncing = true);
     try {
@@ -265,16 +264,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           final cloudDevices = cloudList.map((e) => DeviceItem.fromJson(e)).toList();
           
           setState(() {
-            // نحافظ على الأجهزة المحلية التي لم ترفع بعد لعدم فقدانها
             final pendingOffline = _devices.where((d) => d.isOfflinePending).toList();
-            
-            // دمج العناصر بدون تكرار
             final Map<String, DeviceItem> mergedMap = {};
             for (var d in cloudDevices) {
               mergedMap[d.id] = d;
             }
             for (var d in pendingOffline) {
-              mergedMap[d.id] = d; // الأ المحلي المعلق له الأولوية
+              mergedMap[d.id] = d;
             }
             
             _devices = mergedMap.values.toList();
@@ -291,7 +287,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   Future<void> _pushCloudData() async {
     setState(() => _isSyncing = true);
     try {
-      // إزالة علامة التعليق عند الرفع الناجح للسحاب
       for (var d in _devices) {
         d.isOfflinePending = false;
       }
@@ -373,7 +368,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     } catch (_) {}
   }
 
-  // إرسال التذكرة الاحترافية عبر رقمك الثابت للعميل
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
@@ -410,7 +404,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     _launchWhatsApp(d.phone, message);
   }
 
-  // إرسال التقرير المخصص لمركز الصيانة الخارجي بالرقم المحدد والملحقات المتعددة
   void _sendMultipleTicketsToCenter() {
     if (_selectedTicketIds.isEmpty) return;
 
@@ -466,7 +459,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     }
   }
 
-  // شاشة إضافة جهاز مع دعم اختيار نوع الجهاز والملحقات المتعددة بالـ Checkboxes
   void _showAddDeviceModal() {
     final fKey = GlobalKey<FormState>();
     String cName = '', phone = '', city = '', problem = '', location = kStorageLocations.first;
@@ -629,7 +621,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                       externalCost: extCost,
                       cost: cost,
                       date: DateTime.now(),
-                      isOfflinePending: true, // علامة بأنها تذكرة محلية جديدة
+                      isOfflinePending: true,
                     );
                     setState(() {
                       _devices.insert(0, newItem);
@@ -968,12 +960,10 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
             child: ListView.builder(
               padding: const EdgeInsets.all(10),
               itemCount: filteredDevices.length,
-              itemCount: filteredDevices.length,
               itemBuilder: (ctx, idx) {
                 final d = filteredDevices[idx];
                 final isSelected = _selectedTicketIds.contains(d.id);
 
-                // فحص الذكاء الزمني: لو عدى أكتر من يومين والجهاز لسه مش مسلّم للعميل
                 bool isDelayed = false;
                 try {
                   final diff = DateTime.now().difference(d.date).inHours;
@@ -1255,7 +1245,6 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   }
 }
 
-// شاشة مسح QR المحدثة عبر الكاميرا والبحث اليدوي
 class LiveQRScannerView extends StatefulWidget {
   final Function(String) onScan;
   const LiveQRScannerView({super.key, required this.onScan});
