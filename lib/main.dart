@@ -126,6 +126,42 @@ class DeviceItem {
   }
 }
 
+class JournalItem {
+  String id;
+  String product;
+  double price;
+  String clientName;
+  String paymentStatus; // 'مدفوع' أو 'غير مدفوع'
+  DateTime date;
+
+  JournalItem({
+    required this.id,
+    required this.product,
+    required this.price,
+    required this.clientName,
+    required this.paymentStatus,
+    required this.date,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'product': product,
+        'price': price,
+        'client_name': clientName,
+        'payment_status': paymentStatus,
+        'created_at': date.toIso8601String(),
+      };
+
+  factory JournalItem.fromJson(Map<String, dynamic> map) => JournalItem(
+        id: map['id']?.toString() ?? '1',
+        product: map['product'] ?? '',
+        price: (map['price'] ?? 0.0).toDouble(),
+        clientName: map['client_name'] ?? '',
+        paymentStatus: map['payment_status'] ?? 'مدفوع',
+        date: map['created_at'] != null ? DateTime.tryParse(map['created_at']) ?? DateTime.now() : DateTime.now(),
+      );
+}
+
 class ChatMessage {
   final String sender;
   final String text;
@@ -150,6 +186,11 @@ const List<String> kDeviceStatuses = [
   'تمت الصيانة (بالمحل)',
   'تم التسليم للعميل',
   'تعذر الإصلاح',
+];
+
+const List<String> kPurchaseStatuses = [
+  'تحت الاختبار',
+  'تم الشراء',
 ];
 
 const List<String> kStorageLocations = [
@@ -202,6 +243,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   String _currentEmployeeDeviceName = "موبايل المحل";
 
   List<DeviceItem> _devices = [];
+  List<JournalItem> _journalEntries = [];
   final String _cloudVaultUrl = 'https://api.npoint.io/498bd2df1fe0ca0e4a76';
 
   final List<ChatMessage> _messages = [
@@ -237,6 +279,15 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
         _devices = decoded.map((e) => DeviceItem.fromJson(e)).toList();
       });
     }
+
+    final String? savedJournal = prefs.getString('aqsa_journal_vault');
+    if (savedJournal != null) {
+      final List decodedJ = json.decode(savedJournal);
+      setState(() {
+        _journalEntries = decodedJ.map((e) => JournalItem.fromJson(e)).toList();
+      });
+    }
+
     _pullCloudData();
   }
 
@@ -244,6 +295,12 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     final prefs = await SharedPreferences.getInstance();
     final String encoded = json.encode(_devices.map((e) => e.toJson()).toList());
     await prefs.setString('aqsa_offline_vault', encoded);
+  }
+
+  Future<void> _saveJournalLocally() async {
+    final prefs = await SharedPreferences.getInstance();
+    final String encoded = json.encode(_journalEntries.map((e) => e.toJson()).toList());
+    await prefs.setString('aqsa_journal_vault', encoded);
   }
 
   Future<void> _saveSettingsToPrefs(String phone, String extPhone, String name, String deviceName) async {
@@ -371,8 +428,8 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void _sendProfessionalCustomerTicket(DeviceItem d) {
     final message = '''
 ╔═══════════════════════╗
-      🌟 *$_centerName* 🌟
-      📄 *إيصال استلام وتذكرة صيانة*
+     🌟 *$_centerName* 🌟
+     📄 *إيصال استلام وتذكرة صيانة*
 ╚═══════════════════════╝
 
 👤 *بيانات العميل:*
@@ -447,8 +504,10 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   Color _getStatusBgColor(String status) {
     switch (status) {
       case 'تم التسليم للعميل':
+      case 'تم الشراء':
         return const Color(0xFF16A34A);
       case 'تمت الصيانة (بالمحل)':
+      case 'تحت الاختبار':
         return const Color(0xFF0D9488);
       case 'صيانة خارجية':
         return const Color(0xFF9333EA);
@@ -462,181 +521,236 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
   void _showAddDeviceModal() {
     final fKey = GlobalKey<FormState>();
     String cName = '', phone = '', city = '', problem = '', location = kStorageLocations.first;
-    String deviceType = kDeviceTypesList.first;
+    String operationType = 'صيانة'; // صيانة أو شراء
+    String deviceTypeMain = kDeviceTypesList.first;
+    String deviceTypeSub = 'HP';
     List<String> selectedAccessories = [];
     String maintenanceType = 'صيانة داخلية';
     String receiver = _currentEmployeeDeviceName;
     double cost = 0.0;
     double extCost = 0.0;
+    String currentStatus = 'قيد الفحص (بالمحل)';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: const Row(
-              children: [
-                Icon(Icons.add_circle, color: Color(0xFF1E3A8A)),
-                SizedBox(width: 8),
-                Text('إضافة إيصال صيانة جديد', style: TextStyle(fontWeight: FontWeight.bold)),
-              ],
-            ),
-            content: SizedBox(
-              width: 520,
-              child: SingleChildScrollView(
-                child: Form(
-                  key: fKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => cName = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'رقم الهاتف', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        keyboardType: TextInputType.phone,
-                        onSaved: (v) => phone = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
-                        onSaved: (v) => city = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'نوع الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
-                        value: deviceType,
-                        items: kDeviceTypesList.map((dt) => DropdownMenuItem(value: dt, child: Text(dt))).toList(),
-                        onChanged: (v) => setDState(() => deviceType = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => problem = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      const Text('الملحقات المستلمة (اختر ما يناسب):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8.0,
-                        runSpacing: 4.0,
-                        children: kCommonAccessoriesList.map((acc) {
-                          final isChecked = selectedAccessories.contains(acc);
-                          return FilterChip(
-                            label: Text(acc, style: const TextStyle(fontSize: 12)),
-                            selected: isChecked,
-                            onSelected: (bool selected) {
-                              setDState(() {
-                                if (selected) {
-                                  selectedAccessories.add(acc);
-                                } else {
-                                  selectedAccessories.remove(acc);
-                                }
-                              });
-                            },
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: receiver,
-                        decoration: const InputDecoration(labelText: 'اسم الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
-                        onSaved: (v) => receiver = v ?? _currentEmployeeDeviceName,
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'نوع الصيانة', prefixIcon: Icon(Icons.handyman), border: OutlineInputBorder()),
-                        value: maintenanceType,
-                        items: const [
-                          DropdownMenuItem(value: 'صيانة داخلية', child: Text('صيانة داخلية')),
-                          DropdownMenuItem(value: 'صيانة خارجية', child: Text('صيانة خارجية')),
-                        ],
-                        onChanged: (v) => setDState(() => maintenanceType = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'مكان الحفظ والتخزين', prefixIcon: Icon(Icons.shelves), border: OutlineInputBorder()),
-                        value: location,
-                        isExpanded: true,
-                        items: kStorageLocations.map((l) => DropdownMenuItem(value: l, child: Text(l, style: const TextStyle(fontSize: 13)))).toList(),
-                        onChanged: (v) => setDState(() => location = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              decoration: const InputDecoration(labelText: 'حساب العميل المستحق (ج.م)', prefixIcon: Icon(Icons.attach_money), border: OutlineInputBorder()),
-                              keyboardType: TextInputType.number,
-                              onSaved: (v) => cost = double.tryParse(v ?? '0') ?? 0.0,
-                            ),
+        builder: (context, setDState) {
+          List<String> getSubList(String main) {
+            if (main == 'لاب توب') return ['HP', 'DELL', 'ASUS', 'OTHER'];
+            if (main == 'شاشه') return ['HP', 'DELL', 'FUJITSU', 'أخرى'];
+            if (main == 'كيسه') return ['DELL', 'HP'];
+            return [];
+          }
+
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.add_circle, color: Color(0xFF1E3A8A)),
+                  SizedBox(width: 8),
+                  Text('إضافة إيصال / جهاز جديد', style: TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                  child: Form(
+                    key: fKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextFormField(
+                          decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          onSaved: (v) => cName = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          decoration: const InputDecoration(labelText: 'رقم الهاتف', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          keyboardType: TextInputType.phone,
+                          onSaved: (v) => phone = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
+                          onSaved: (v) => city = v ?? '',
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: 'نوع العملية', prefixIcon: Icon(Icons.category), border: OutlineInputBorder()),
+                          value: operationType,
+                          items: const [
+                            DropdownMenuItem(value: 'صيانة', child: Text('صيانة')),
+                            DropdownMenuItem(value: 'شراء', child: Text('شراء من عميل')),
+                          ],
+                          onChanged: (v) {
+                            setDState(() {
+                              operationType = v!;
+                              if (operationType == 'شراء') {
+                                currentStatus = 'تحت الاختبار';
+                              } else {
+                                currentStatus = 'قيد الفحص (بالمحل)';
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: 'نوع الجهاز الرئيسي', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
+                          value: deviceTypeMain,
+                          items: kDeviceTypesList.map((dt) => DropdownMenuItem(value: dt, child: Text(dt))).toList(),
+                          onChanged: (v) {
+                            setDState(() {
+                              deviceTypeMain = v!;
+                              final subs = getSubList(deviceTypeMain);
+                              if (subs.isNotEmpty) deviceTypeSub = subs.first;
+                            });
+                          },
+                        ),
+                        if (getSubList(deviceTypeMain).isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            decoration: const InputDecoration(labelText: 'الماركة / الفئة الفرعية', prefixIcon: Icon(Icons.branding_watermark), border: OutlineInputBorder()),
+                            value: getSubList(deviceTypeMain).contains(deviceTypeSub) ? deviceTypeSub : getSubList(deviceTypeMain).first,
+                            items: getSubList(deviceTypeMain).map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                            onChanged: (v) => setDState(() => deviceTypeSub = v!),
                           ),
-                          if (maintenanceType == 'صيانة خارجية') ...[
-                            const SizedBox(width: 8),
+                        ],
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          decoration: const InputDecoration(labelText: 'وصف العطل أو مواصفات الجهاز', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          onSaved: (v) => problem = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text('الملحقات المستلمة (اختر ما يناسب):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8.0,
+                          runSpacing: 4.0,
+                          children: kCommonAccessoriesList.map((acc) {
+                            final isChecked = selectedAccessories.contains(acc);
+                            return FilterChip(
+                              label: Text(acc, style: const TextStyle(fontSize: 12)),
+                              selected: isChecked,
+                              onSelected: (bool selected) {
+                                setDState(() {
+                                  if (selected) {
+                                    selectedAccessories.add(acc);
+                                  } else {
+                                    selectedAccessories.remove(acc);
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: receiver,
+                          decoration: const InputDecoration(labelText: 'اسم الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                          onSaved: (v) => receiver = v ?? _currentEmployeeDeviceName,
+                        ),
+                        if (operationType == 'صيانة') ...[
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            decoration: const InputDecoration(labelText: 'نوع الصيانة', prefixIcon: Icon(Icons.handyman), border: OutlineInputBorder()),
+                            value: maintenanceType,
+                            items: const [
+                              DropdownMenuItem(value: 'صيانة داخلية', child: Text('صيانة داخلية')),
+                              DropdownMenuItem(value: 'صيانة خارجية', child: Text('صيانة خارجية')),
+                            ],
+                            onChanged: (v) => setDState(() => maintenanceType = v!),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: 'مكان الحفظ والتخزين', prefixIcon: Icon(Icons.shelves), border: OutlineInputBorder()),
+                          value: location,
+                          isExpanded: true,
+                          items: kStorageLocations.map((l) => DropdownMenuItem(value: l, child: Text(l, style: const TextStyle(fontSize: 13)))).toList(),
+                          onChanged: (v) => setDState(() => location = v!),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
                             Expanded(
                               child: TextFormField(
-                                decoration: const InputDecoration(labelText: 'تكلفة المركز الخارجي', prefixIcon: Icon(Icons.money_off), border: OutlineInputBorder()),
+                                decoration: InputDecoration(
+                                  labelText: operationType == 'شراء' ? 'سعر الشراء (ج.م)' : 'حساب العميل المستحق (ج.م)',
+                                  prefixIcon: const Icon(Icons.attach_money),
+                                  border: const OutlineInputBorder(),
+                                ),
                                 keyboardType: TextInputType.number,
-                                onSaved: (v) => extCost = double.tryParse(v ?? '0') ?? 0.0,
+                                onSaved: (v) => cost = double.tryParse(v ?? '0') ?? 0.0,
                               ),
                             ),
+                            if (operationType == 'صيانة' && maintenanceType == 'صيانة خارجية') ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextFormField(
+                                  decoration: const InputDecoration(labelText: 'تكلفة المركز الخارجي', prefixIcon: Icon(Icons.money_off), border: OutlineInputBorder()),
+                                  keyboardType: TextInputType.number,
+                                  onSaved: (v) => extCost = double.tryParse(v ?? '0') ?? 0.0,
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white),
+                  onPressed: () {
+                    if (fKey.currentState!.validate()) {
+                      fKey.currentState!.save();
+                      final newId = (_devices.isNotEmpty ? (int.tryParse(_devices.first.id) ?? 1000) + 1 : 1001).toString();
+                      final accessoriesString = selectedAccessories.isEmpty ? 'بدون ملحقات' : selectedAccessories.join('، ');
+                      
+                      final subText = getSubList(deviceTypeMain).isNotEmpty ? ' ($deviceTypeSub)' : '';
+                      final finalDeviceTypeName = '[$operationType] $deviceTypeMain$subText';
+
+                      final newItem = DeviceItem(
+                        id: newId,
+                        clientName: cName,
+                        phone: phone,
+                        city: city,
+                        deviceType: finalDeviceTypeName,
+                        problem: problem,
+                        accessories: accessoriesString,
+                        location: location,
+                        status: currentStatus,
+                        maintenanceType: operationType == 'شراء' ? 'شراء' : maintenanceType,
+                        receiver: receiver,
+                        externalCost: extCost,
+                        cost: cost,
+                        date: DateTime.now(),
+                        isOfflinePending: true,
+                      );
+                      setState(() {
+                        _devices.insert(0, newItem);
+                      });
+                      _saveLocally();
+                      _pushCloudData();
+                      Navigator.pop(ctx);
+                      _triggerSystemAlertSound();
+                    }
+                  },
+                  child: const Text('حفظ وإصدار التذكرة'),
+                ),
+              ],
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white),
-                onPressed: () {
-                  if (fKey.currentState!.validate()) {
-                    fKey.currentState!.save();
-                    final newId = (_devices.isNotEmpty ? (int.tryParse(_devices.first.id) ?? 1000) + 1 : 1001).toString();
-                    final accessoriesString = selectedAccessories.isEmpty ? 'بدون ملحقات' : selectedAccessories.join('، ');
-                    
-                    final newItem = DeviceItem(
-                      id: newId,
-                      clientName: cName,
-                      phone: phone,
-                      city: city,
-                      deviceType: deviceType,
-                      problem: problem,
-                      accessories: accessoriesString,
-                      location: location,
-                      status: 'قيد الفحص (بالمحل)',
-                      maintenanceType: maintenanceType,
-                      receiver: receiver,
-                      externalCost: extCost,
-                      cost: cost,
-                      date: DateTime.now(),
-                      isOfflinePending: true,
-                    );
-                    setState(() {
-                      _devices.insert(0, newItem);
-                    });
-                    _saveLocally();
-                    _pushCloudData();
-                    Navigator.pop(ctx);
-                    _triggerSystemAlertSound();
-                  }
-                },
-                child: const Text('حفظ وإصدار التذكرة'),
-              ),
-            ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -660,196 +774,192 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('تعديل التذكرة #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  onPressed: () {
-                    setState(() {
-                      _devices.removeWhere((item) => item.id == d.id);
-                    });
-                    _saveLocally();
-                    _pushCloudData();
-                    Navigator.pop(ctx);
-                  },
-                ),
-              ],
-            ),
-            content: SizedBox(
-              width: 540,
-              child: SingleChildScrollView(
-                child: Form(
-                  key: fKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextFormField(
-                        initialValue: clientName,
-                        decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => clientName = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: phone,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(labelText: 'رقم الهاتف', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => phone = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: city,
-                        decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
-                        onSaved: (v) => city = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'نوع الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
-                        value: kDeviceTypesList.contains(deviceType) ? deviceType : kDeviceTypesList.first,
-                        items: kDeviceTypesList.map((dt) => DropdownMenuItem(value: dt, child: Text(dt))).toList(),
-                        onChanged: (v) => setDState(() => deviceType = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: problem,
-                        decoration: const InputDecoration(labelText: 'وصف العطل', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
-                        validator: (v) => v!.isEmpty ? 'مطلوب' : null,
-                        onSaved: (v) => problem = v!,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: accessories,
-                        decoration: const InputDecoration(labelText: 'الملحقات المستلمة', prefixIcon: Icon(Icons.cable), border: OutlineInputBorder()),
-                        onSaved: (v) => accessories = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: receiver,
-                        decoration: const InputDecoration(labelText: 'الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
-                        onSaved: (v) => receiver = v ?? '',
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'نوع الصيانة', prefixIcon: Icon(Icons.handyman), border: OutlineInputBorder()),
-                        value: maintenanceType,
-                        items: const [
-                          DropdownMenuItem(value: 'صيانة داخلية', child: Text('صيانة داخلية')),
-                          DropdownMenuItem(value: 'صيانة خارجية', child: Text('صيانة خارجية')),
-                        ],
-                        onChanged: (v) => setDState(() => maintenanceType = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'حالة الفحص', prefixIcon: Icon(Icons.timeline), border: OutlineInputBorder()),
-                        value: currentStatus,
-                        isExpanded: true,
-                        items: kDeviceStatuses
-                            .map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))))
-                            .toList(),
-                        onChanged: (v) => setDState(() => currentStatus = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        decoration: const InputDecoration(labelText: 'مكان الحفظ والتخزين', prefixIcon: Icon(Icons.shelves), border: OutlineInputBorder()),
-                        value: kStorageLocations.contains(currentLocation) ? currentLocation : kStorageLocations.first,
-                        isExpanded: true,
-                        items: kStorageLocations.map((l) => DropdownMenuItem(value: l, child: Text(l, style: const TextStyle(fontSize: 12)))).toList(),
-                        onChanged: (v) => setDState(() => currentLocation = v!),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: costCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'حساب العميل المستحق (ج.م)', prefixIcon: Icon(Icons.attach_money), border: OutlineInputBorder()),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: extCostCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'تكلفة المركز الخارجي', prefixIcon: Icon(Icons.money_off), border: OutlineInputBorder()),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: reportCtrl,
-                        maxLines: 2,
-                        decoration: const InputDecoration(labelText: 'التقرير الفني', prefixIcon: Icon(Icons.note_alt_outlined), border: OutlineInputBorder()),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            actions: [
-              Row(
+        builder: (context, setDState) {
+          final bool isPurchase = d.deviceType.contains('[شراء]');
+          final List<String> availableStatuses = isPurchase ? kPurchaseStatuses : kDeviceStatuses;
+
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.call, color: Colors.blue),
-                        tooltip: 'اتصال هاتفي',
-                        onPressed: () => _makePhoneCall(d.phone),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.receipt_long, color: Colors.green),
-                        tooltip: 'إرسال التذكرة الاحترافية للعميل عبر الواتساب',
-                        onPressed: () => _sendProfessionalCustomerTicket(d),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white),
-                        onPressed: () {
-                          if (fKey.currentState!.validate()) {
-                            fKey.currentState!.save();
-                            setState(() {
-                              d.clientName = clientName;
-                              d.phone = phone;
-                              d.city = city;
-                              d.deviceType = deviceType;
-                              d.problem = problem;
-                              d.accessories = accessories;
-                              d.status = currentStatus;
-                              d.location = currentLocation;
-                              d.maintenanceType = maintenanceType;
-                              d.receiver = receiver;
-                              d.cost = double.tryParse(costCtrl.text) ?? d.cost;
-                              d.externalCost = double.tryParse(extCostCtrl.text) ?? d.externalCost;
-                              d.techReport = reportCtrl.text.trim();
-                              d.isOfflinePending = true;
-                            });
-                            _saveLocally();
-                            _pushCloudData();
-                            Navigator.pop(ctx);
-                          }
-                        },
-                        child: const Text('حفظ'),
-                      ),
-                    ],
+                  Text('تعديل التذكرة #${d.id}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    onPressed: () {
+                      setState(() {
+                        _devices.removeWhere((item) => item.id == d.id);
+                      });
+                      _saveLocally();
+                      _pushCloudData();
+                      Navigator.pop(ctx);
+                    },
                   ),
                 ],
               ),
-            ],
-          ),
-        ),
+              content: SizedBox(
+                width: 540,
+                child: SingleChildScrollView(
+                  child: Form(
+                    key: fKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextFormField(
+                          initialValue: clientName,
+                          decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          onSaved: (v) => clientName = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: phone,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(labelText: 'رقم الهاتف', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          onSaved: (v) => phone = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: city,
+                          decoration: const InputDecoration(labelText: 'البلد / المدينة', prefixIcon: Icon(Icons.location_city), border: OutlineInputBorder()),
+                          onSaved: (v) => city = v ?? '',
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: deviceType,
+                          decoration: const InputDecoration(labelText: 'نوع الجهاز', prefixIcon: Icon(Icons.devices), border: OutlineInputBorder()),
+                          onSaved: (v) => deviceType = v ?? '',
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: problem,
+                          decoration: const InputDecoration(labelText: 'وصف العطل / الجهاز', prefixIcon: Icon(Icons.build), border: OutlineInputBorder()),
+                          validator: (v) => v!.isEmpty ? 'مطلوب' : null,
+                          onSaved: (v) => problem = v!,
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: accessories,
+                          decoration: const InputDecoration(labelText: 'الملحقات المستلمة', prefixIcon: Icon(Icons.cable), border: OutlineInputBorder()),
+                          onSaved: (v) => accessories = v ?? '',
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: receiver,
+                          decoration: const InputDecoration(labelText: 'الموظف المستلم', prefixIcon: Icon(Icons.badge), border: OutlineInputBorder()),
+                          onSaved: (v) => receiver = v ?? '',
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: 'حالة الفحص / الطلب', prefixIcon: Icon(Icons.timeline), border: OutlineInputBorder()),
+                          value: availableStatuses.contains(currentStatus) ? currentStatus : availableStatuses.first,
+                          isExpanded: true,
+                          items: availableStatuses
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))))
+                              .toList(),
+                          onChanged: (v) => setDState(() => currentStatus = v!),
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: 'مكان الحفظ والتخزين', prefixIcon: Icon(Icons.shelves), border: OutlineInputBorder()),
+                          value: kStorageLocations.contains(currentLocation) ? currentLocation : kStorageLocations.first,
+                          isExpanded: true,
+                          items: kStorageLocations.map((l) => DropdownMenuItem(value: l, child: Text(l, style: const TextStyle(fontSize: 12)))).toList(),
+                          onChanged: (v) => setDState(() => currentLocation = v!),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: costCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(labelText: 'المبلغ المستحق (ج.م)', prefixIcon: Icon(Icons.attach_money), border: OutlineInputBorder()),
+                              ),
+                            ),
+                            if (!isPurchase) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: extCostCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(labelText: 'تكلفة المركز الخارجي', prefixIcon: Icon(Icons.money_off), border: OutlineInputBorder()),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: reportCtrl,
+                          maxLines: 2,
+                          decoration: const InputDecoration(labelText: 'التقرير الفني', prefixIcon: Icon(Icons.note_alt_outlined), border: OutlineInputBorder()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.call, color: Colors.blue),
+                          tooltip: 'اتصال هاتفي',
+                          onPressed: () => _makePhoneCall(d.phone),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.receipt_long, color: Colors.green),
+                          tooltip: 'إرسال التذكرة الاحترافية للعميل عبر الواتساب',
+                          onPressed: () => _sendProfessionalCustomerTicket(d),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white),
+                          onPressed: () {
+                            if (fKey.currentState!.validate()) {
+                              fKey.currentState!.save();
+                              setState(() {
+                                d.clientName = clientName;
+                                d.phone = phone;
+                                d.city = city;
+                                d.deviceType = deviceType;
+                                d.problem = problem;
+                                d.accessories = accessories;
+                                d.status = currentStatus;
+                                d.location = currentLocation;
+                                d.maintenanceType = maintenanceType;
+                                d.receiver = receiver;
+                                d.cost = double.tryParse(costCtrl.text) ?? d.cost;
+                                d.externalCost = double.tryParse(extCostCtrl.text) ?? d.externalCost;
+                                d.techReport = reportCtrl.text.trim();
+                                d.isOfflinePending = true;
+                              });
+                              _saveLocally();
+                              _pushCloudData();
+                              Navigator.pop(ctx);
+                            }
+                          },
+                          child: const Text('حفظ'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -938,7 +1048,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
-                    children: ['الكل', ...kDeviceStatuses].map((filter) {
+                    children: ['الكل', ...kDeviceStatuses, ...kPurchaseStatuses].map((filter) {
                       final isSel = _selectedFilter == filter;
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -967,7 +1077,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                 bool isDelayed = false;
                 try {
                   final diff = DateTime.now().difference(d.date).inHours;
-                  if (diff > 48 && d.status != 'تم التسليم للعميل' && d.status != 'تعذر الإصلاح') {
+                  if (diff > 48 && d.status != 'تم التسليم للعميل' && d.status != 'تم الشراء' && d.status != 'تعذر الإصلاح') {
                     isDelayed = true;
                   }
                 } catch (_) {}
@@ -1091,7 +1201,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('حساب العميل: ${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12)),
+                              Text('الحساب: ${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12)),
                               Text('خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 12)),
                               Text('الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م', style: const TextStyle(color: Color(0xFF1E3A8A), fontWeight: FontWeight.bold, fontSize: 12)),
                             ],
@@ -1114,6 +1224,21 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           } else {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('لم يتم العثور على تذكرة برقم $code')));
           }
+        },
+      ),
+      JournalView(
+        journalEntries: _journalEntries,
+        onAdd: (item) {
+          setState(() {
+            _journalEntries.insert(0, item);
+          });
+          _saveJournalLocally();
+        },
+        onDelete: (id) {
+          setState(() {
+            _journalEntries.removeWhere((e) => e.id == id);
+          });
+          _saveJournalLocally();
         },
       ),
       InternalChatView(
@@ -1192,13 +1317,13 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           ),
         ),
         body: pages[_selectedNavIndex],
-        floatingActionButton: _selectedNavIndex != 2
+        floatingActionButton: _selectedNavIndex != 3
             ? FloatingActionButton.extended(
                 backgroundColor: const Color(0xFF1E3A8A),
                 foregroundColor: Colors.white,
                 onPressed: () {
                   setState(() {
-                    _selectedNavIndex = 2;
+                    _selectedNavIndex = 3; // فهرس الشات
                     _unreadChatCount = 0;
                   });
                 },
@@ -1215,7 +1340,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           onTap: (index) {
             setState(() {
               _selectedNavIndex = index;
-              if (index == 2) _unreadChatCount = 0;
+              if (index == 3) _unreadChatCount = 0;
             });
           },
           type: BottomNavigationBarType.fixed,
@@ -1224,6 +1349,7 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
           items: [
             const BottomNavigationBarItem(icon: Icon(Icons.devices), label: 'الأجهزة'),
             const BottomNavigationBarItem(icon: Icon(Icons.qr_code_scanner), label: 'مسح QR'),
+            const BottomNavigationBarItem(icon: Icon(Icons.book), label: 'اليومية'),
             BottomNavigationBarItem(
               icon: Badge(
                 isLabelVisible: _unreadChatCount > 0,
@@ -1242,6 +1368,146 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
 
   bool _selectedMultiSelectingCheck() {
     return _isMultiSelecting && _selectedTicketIds.isNotEmpty;
+  }
+}
+
+// تبويب دفتر اليومية
+class JournalView extends StatefulWidget {
+  final List<JournalItem> journalEntries;
+  final Function(JournalItem) onAdd;
+  final Function(String) onDelete;
+
+  const JournalView({super.key, required this.journalEntries, required this.onAdd, required this.onDelete});
+
+  @override
+  State<JournalView> createState() => _JournalViewState();
+}
+
+class _JournalViewState extends State<JournalView> {
+  final productCtrl = TextEditingController();
+  final priceCtrl = TextEditingController(text: '0');
+  final clientCtrl = TextEditingController();
+  String paymentStatus = 'مدفوع';
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: [
+          Card(
+            elevation: 2,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('إضافة قيد جديد لدفتر اليومية', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1E3A8A))),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: productCtrl,
+                    decoration: const InputDecoration(labelText: 'المنتج / الخدمة', prefixIcon: Icon(Icons.shopping_bag), border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'السعر (ج.م)', prefixIcon: Icon(Icons.attach_money), border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: clientCtrl,
+                          decoration: const InputDecoration(labelText: 'اسم العميل', prefixIcon: Icon(Icons.person), border: OutlineInputBorder()),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    decoration: const InputDecoration(labelText: 'حالة الدفع', prefixIcon: Icon(Icons.payment), border: OutlineInputBorder()),
+                    value: paymentStatus,
+                    items: const [
+                      DropdownMenuItem(value: 'مدفوع', child: Text('مدفوع', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold))),
+                      DropdownMenuItem(value: 'غير مدفوع', child: Text('غير مدفوع', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))),
+                    ],
+                    onChanged: (v) => setState(() => paymentStatus = v!),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                      onPressed: () {
+                        if (productCtrl.text.trim().isEmpty || clientCtrl.text.trim().isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى إدخال اسم المنتج واسم العميل!'), backgroundColor: Colors.red));
+                          return;
+                        }
+                        final newItem = JournalItem(
+                          id: DateTime.now().millisecondsSinceEpoch.toString(),
+                          product: productCtrl.text.trim(),
+                          price: double.tryParse(priceCtrl.text) ?? 0.0,
+                          clientName: clientCtrl.text.trim(),
+                          paymentStatus: paymentStatus,
+                          date: DateTime.now(),
+                        );
+                        widget.onAdd(newItem);
+                        productCtrl.clear();
+                        priceCtrl.text = '0';
+                        clientCtrl.clear();
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تمت إضافة القيد بنجاح'), backgroundColor: Colors.green));
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('حفظ القيد في اليومية'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: widget.journalEntries.isEmpty
+                ? const Center(child: Text('لا توجد قيود مسجلة اليوم', style: TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    itemCount: widget.journalEntries.length,
+                    itemBuilder: (ctx, idx) {
+                      final j = widget.journalEntries[idx];
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          title: Text('${j.product} - ${j.price.toStringAsFixed(0)} ج.م', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          subtitle: Text('العميل: ${j.clientName} | التاريخ: ${j.date.toLocal().toString().split('.').first}'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: j.paymentStatus == 'مدفوع' ? Colors.green.shade100 : Colors.red.shade100,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(j.paymentStatus, style: TextStyle(color: j.paymentStatus == 'مدفوع' ? Colors.green.shade800 : Colors.red.shade800, fontWeight: FontWeight.bold, fontSize: 11)),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete, color: Colors.red, size: 20),
+                                onPressed: () => widget.onDelete(j.id),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1348,25 +1614,63 @@ class _LiveQRScannerViewState extends State<LiveQRScannerView> {
   }
 }
 
-class ReportsDailyView extends StatelessWidget {
+class ReportsDailyView extends StatefulWidget {
   final List<DeviceItem> devices;
   const ReportsDailyView({super.key, required this.devices});
 
   @override
+  State<ReportsDailyView> createState() => _ReportsDailyViewState();
+}
+
+class _ReportsDailyViewState extends State<ReportsDailyView> {
+  String _selectedReportPeriod = 'اليوم';
+
+  @override
   Widget build(BuildContext context) {
-    final delivered = devices.where((d) => d.status == 'تم التسليم للعميل').toList();
-    final inProgress = devices.where((d) => d.status != 'تم التسليم للعميل' && d.status != 'تعذر الإصلاح').length;
+    final now = DateTime.now();
+
+    List<DeviceItem> filteredPeriodDevices = widget.devices.where((d) {
+      if (_selectedReportPeriod == 'اليوم') {
+        return d.date.year == now.year && d.date.month == now.month && d.date.day == now.day;
+      } else if (_selectedReportPeriod == 'الأسبوع') {
+        return now.difference(d.date).inDays <= 7;
+      } else if (_selectedReportPeriod == 'الشهر') {
+        return d.date.year == now.year && d.date.month == now.month;
+      }
+      return true;
+    }).toList();
+
+    final delivered = filteredPeriodDevices.where((d) => d.status == 'تم التسليم للعميل' || d.status == 'تم الشراء').toList();
+    final inProgress = filteredPeriodDevices.where((d) => d.status != 'تم التسليم للعميل' && d.status != 'تم الشراء' && d.status != 'تعذر الإصلاح').length;
 
     double totalRevenue = delivered.fold(0, (sum, d) => sum + d.cost);
-    double totalExtCost = devices.fold(0, (sum, d) => sum + d.externalCost);
+    double totalExtCost = filteredPeriodDevices.fold(0, (sum, d) => sum + d.externalCost);
     double netProfit = totalRevenue - totalExtCost;
+
+    final externalMaintenanceDevices = filteredPeriodDevices.where((d) => d.maintenanceType == 'صيانة خارجية').toList();
+    double totalExternalCenterDue = externalMaintenanceDevices.fold(0, (sum, d) => sum + d.externalCost);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('تقرير إنجازات وأرباح اليوم', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('تقارير الأرباح والحسابات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
+              DropdownButton<String>(
+                value: _selectedReportPeriod,
+                items: const [
+                  DropdownMenuItem(value: 'اليوم', child: Text('تقارير اليوم')),
+                  DropdownMenuItem(value: 'الأسبوع', child: Text('ملخص الأسبوع')),
+                  DropdownMenuItem(value: 'الشهر', child: Text('ملخص الشهر')),
+                  DropdownMenuItem(value: 'الكل', child: Text('السجل بالكامل')),
+                ],
+                onChanged: (v) => setState(() => _selectedReportPeriod = v!),
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -1378,23 +1682,53 @@ class ReportsDailyView extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _statCard('تكاليف الصيانة الخارجية', '${totalExtCost.toStringAsFixed(0)} ج.م', Colors.red.shade700, Icons.outbox),
+              _statCard('حساب المركز الخارجي', '${totalExternalCenterDue.toStringAsFixed(0)} ج.م', Colors.red.shade700, Icons.outbox),
               const SizedBox(width: 10),
               _statCard('أجهزة قيد العمل', '$inProgress جهاز', Colors.amber.shade800, Icons.hourglass_top),
             ],
           ),
           const SizedBox(height: 20),
-          const Text('تفاصيل الأجهزة المحصلة والمنتهية:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-          const SizedBox(height: 10),
-          ...delivered.map((d) => Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: const Icon(Icons.check_circle, color: Colors.green),
-              title: Text('#${d.id} - ${d.clientName} (${d.deviceType})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: Text('حساب العميل: ${d.cost.toStringAsFixed(0)} | خارجي: ${d.externalCost.toStringAsFixed(0)} | الصافي: ${d.netProfit.toStringAsFixed(0)} ج.م'),
-              trailing: Text('${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal, fontSize: 14)),
+          Card(
+            color: Colors.red.shade50,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  const Icon(Icons.info_outline, color: Colors.red),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'إجمالي مستحقات مركز الصيانة الخارجي خلال فترة (${_selectedReportPeriod}) هو: ${totalExternalCenterDue.toStringAsFixed(0)} ج.م (عن ${externalMaintenanceDevices.length} جهاز محول).',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.redAccent),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          )),
+          ),
+          const SizedBox(height: 20),
+          Text('تفاصيل أجهزة فترة (${_selectedReportPeriod}):', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          const SizedBox(height: 10),
+          filteredPeriodDevices.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Center(child: Text('لا توجد بيانات مسجلة في هذه الفترة', style: TextStyle(color: Colors.grey))),
+                )
+              : Column(
+                  children: filteredPeriodDevices.map((d) => Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: Icon(
+                        d.status == 'تم التسليم للعميل' || d.status == 'تم الشراء' ? Icons.check_circle : Icons.pending,
+                        color: d.status == 'تم التسليم للعميل' || d.status == 'تم الشراء' ? Colors.green : Colors.orange,
+                      ),
+                      title: Text('#${d.id} - ${d.clientName} (${d.deviceType})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      subtitle: Text('الحالة: ${d.status} | حساب العميل: ${d.cost.toStringAsFixed(0)} | خارجي: ${d.externalCost.toStringAsFixed(0)} ج.م'),
+                      trailing: Text('${d.cost.toStringAsFixed(0)} ج.م', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal, fontSize: 14)),
+                    ),
+                  )).toList(),
+                ),
         ],
       ),
     );
