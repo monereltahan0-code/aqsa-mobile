@@ -1,0 +1,79 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "pubspec.yaml"
+      - "lib/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version from pubspec.yaml and check existing release tag
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RAW_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E "s/^version:[[:space:]]*//; s/[\"']//g" | tr -d '\r')
+          if [ -z "$RAW_VERSION" ]; then
+            echo "Error: could not read version from pubspec.yaml" >&2
+            exit 1
+          fi
+          VERSION_NAME="${RAW_VERSION%%+*}"
+          TAG_NAME="v${VERSION_NAME}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1 || [ -n "$(git ls-remote --tags origin "refs/tags/${TAG_NAME}")" ]; then
+            echo "Release or tag ${TAG_NAME} already exists; skipping duplicate release."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release tag ${TAG_NAME} is new; proceeding with build."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Java 17
+        if: steps.version.outputs.exists != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: Set up Flutter (stable)
+        if: steps.version.outputs.exists != 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install Flutter dependencies
+        if: steps.version.outputs.exists != 'true'
+        run: flutter pub get
+
+      - name: Build release APK
+        if: steps.version.outputs.exists != 'true'
+        run: flutter build apk --release
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.exists != 'true'
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: "Release ${{ steps.version.outputs.tag_name }}"
+          generate_release_notes: true
+          files: build/app/outputs/flutter-apk/app-release.apk
