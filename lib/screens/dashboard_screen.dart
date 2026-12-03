@@ -10,9 +10,11 @@ import '../models/journal_item.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/communication_service.dart';
 import '../services/local_storage_service.dart';
+import '../services/update_service.dart';
 import '../widgets/add_device_dialog.dart';
 import '../widgets/global_cloud_toolbar.dart';
 import '../widgets/ticket_details_dialog.dart';
+import '../widgets/update_dialog.dart';
 import 'devices_tab_view.dart';
 import 'internal_chat_view.dart';
 import 'journal_view.dart';
@@ -31,6 +33,8 @@ class DesktopProDashboard extends StatefulWidget {
 class _DesktopProDashboardState extends State<DesktopProDashboard> {
   final LocalStorageService _storageService = LocalStorageService();
   final CloudSyncService _cloudSyncService = CloudSyncService();
+  final UpdateService _updateService = UpdateService();
+  bool _hasCheckedStartupUpdate = false;
 
   int _selectedNavIndex = 0;
   String _selectedFilter = 'الكل';
@@ -96,6 +100,23 @@ class _DesktopProDashboardState extends State<DesktopProDashboard> {
       _deviceId = loadedDeviceId;
     });
     _sendHeartbeat();
+    _checkForUpdatesSilently();
+  }
+
+  Future<void> _checkForUpdatesSilently() async {
+    if (_hasCheckedStartupUpdate) return;
+    _hasCheckedStartupUpdate = true;
+    try {
+      final result = await _updateService.checkForUpdates();
+      if (!mounted || !result.hasUpdate) return;
+      await showAppUpdateDialog(
+        context: context,
+        checkResult: result,
+        updateService: _updateService,
+      );
+    } catch (_) {
+      // فحص صامت عند بدء التشغيل: تجاهل الأخطاء عند عدم توفر الإنترنت.
+    }
   }
 
   Future<void> _saveLocally() async {

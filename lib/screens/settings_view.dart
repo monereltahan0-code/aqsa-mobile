@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/app_options.dart';
 import '../services/connection_diagnostic_service.dart';
+import '../services/update_service.dart';
+import '../widgets/update_dialog.dart';
 
 /// شاشة إعدادات النظام وأرقام الواتساب وفحص الاتصال بالخادم السحابي.
 class SettingsView extends StatefulWidget {
@@ -32,7 +34,10 @@ class _SettingsViewState extends State<SettingsView> {
   late TextEditingController dCtrl;
   late TextEditingController hbCtrl;
   bool _isTestingConnection = false;
+  bool _isCheckingUpdate = false;
+  String _currentVersion = '...';
   final _diagnosticService = ConnectionDiagnosticService();
+  final _updateService = UpdateService();
 
   @override
   void initState() {
@@ -42,6 +47,53 @@ class _SettingsViewState extends State<SettingsView> {
     nCtrl = TextEditingController(text: widget.name);
     dCtrl = TextEditingController(text: widget.deviceName);
     hbCtrl = TextEditingController(text: widget.heartbeatDeviceName);
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final ver = await _updateService.getCurrentAppVersion();
+      if (mounted) {
+        setState(() => _currentVersion = ver);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _currentVersion = '1.0.0');
+      }
+    }
+  }
+
+  Future<void> _checkForUpdatesManually() async {
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final result = await _updateService.checkForUpdates();
+      if (!mounted) return;
+      setState(() => _isCheckingUpdate = false);
+
+      if (result.hasUpdate) {
+        await showAppUpdateDialog(
+          context: context,
+          checkResult: result,
+          updateService: _updateService,
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('التطبيق محدّث لأحدث إصدار'),
+            backgroundColor: Colors.teal,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isCheckingUpdate = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ تعذر التحقق من التحديثات، تأكد من الاتصال بالإنترنت'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
   }
 
   @override
@@ -230,6 +282,89 @@ class _SettingsViewState extends State<SettingsView> {
                       _isTestingConnection
                           ? 'جاري فحص الاتصال...'
                           : 'اختبار الاتصال بالسحابة',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'تحديثات التطبيق',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: kPrimaryColor,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.info_outline, color: kPrimaryColor),
+                          SizedBox(width: 8),
+                          Text(
+                            'الإصدار الحالي للتطبيق',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: kPrimaryColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'v$_currentVersion',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: kPrimaryColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.teal.shade700,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                    ),
+                    onPressed:
+                        _isCheckingUpdate ? null : _checkForUpdatesManually,
+                    icon: _isCheckingUpdate
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.system_update),
+                    label: Text(
+                      _isCheckingUpdate
+                          ? 'جاري التحقق من التحديثات...'
+                          : 'التحقق من التحديثات',
                     ),
                   ),
                 ],
